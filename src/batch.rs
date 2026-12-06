@@ -92,7 +92,8 @@ pub(super) fn regenerate_with_count(
                 let (writer, stop, done, wake) =
                     (&writer_lock, &cancelled, &processed, &coordinator);
                 match thread::Builder::new().spawn_scoped(scope_ctx, move || {
-                    let res = (|| {
+                    let _unpark = DropGuard::new(wake, thread::Thread::unpark);
+                    (|| {
                         let mut chunk = WorkerChunk::default();
                         let cap = WORKER_CHUNK_CAPACITY.min(loop_cnt.strict_mul(BUFFER_SIZE));
                         chunk.bytes.try_reserve_exact(cap).map_err(|src| {
@@ -133,9 +134,7 @@ pub(super) fn regenerate_with_count(
                         write_worker_chunk(writer, stop, done, &mut chunk)?;
                         Ok(outcome)
                     })()
-                    .inspect_err(|_| stop.store(true, Ordering::Relaxed));
-                    wake.unpark();
-                    res
+                    .inspect_err(|_| stop.store(true, Ordering::Relaxed))
                 }) {
                     Ok(handle) => handles.push(handle),
                     Err(src) => {
