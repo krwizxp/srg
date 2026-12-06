@@ -4,6 +4,7 @@ use crate::diagnostic::{AppError, Result};
 use alloc::vec::Vec;
 use core::{
     ffi::c_void,
+    mem::DropGuard,
     ptr::{NonNull, null, null_mut},
     result::Result as CoreResult,
     str,
@@ -161,47 +162,46 @@ impl Client {
         context: &str,
     ) -> Result<TimeSample> {
         let connect = self.cached_connect(server, context)?;
-        let (request, request_start, response_received) = (|| -> Result<_> {
-            let flags = match server.scheme {
-                UrlScheme::Http => 0,
-                UrlScheme::Https => 0x0080_0000,
-            };
-            // SAFETY: method and path are NUL-terminated and connect is valid.
-            let req = Self::non_null_handle(
-                unsafe {
-                    WinHttpOpenRequest(
-                        connect.as_ptr(),
-                        METHOD_HEAD_WIDE.as_ptr(),
-                        PATH_ROOT_WIDE.as_ptr(),
-                        null(),
-                        null(),
-                        null(),
-                        flags,
-                    )
-                },
-                "WinHttpOpenRequest",
-                context,
-            )?;
-            for (opt, val, op) in [
-                (63_u32, 0x0007_u32, "WinHttpSetOption DISABLE_FEATURE"),
-                (91, 64 * 1024, "WinHttpSetOption MAX_RESPONSE_HEADER_SIZE"),
-            ] {
-                Self::try_set_dword_option(&req, opt, val)
-                    .map_err(|code| Self::windows_error(op, code, context))?;
-            }
-            let start = Instant::now();
-            // SAFETY: req is valid and no additional request body or headers are needed for HEAD.
-            let sent = unsafe { WinHttpSendRequest(req.0.as_ptr(), null(), 0, null(), 0, 0, 0) };
-            (sent != 0_i32).ok_or_else(|| Self::last_error("WinHttpSendRequest", context))?;
-            // SAFETY: req is a valid request handle and no reserved pointer is required.
-            let recvd = unsafe { WinHttpReceiveResponse(req.0.as_ptr(), null_mut()) };
-            (recvd != 0_i32).ok_or_else(|| Self::last_error("WinHttpReceiveResponse", context))?;
-            Ok((req, start, Instant::now()))
-        })()
-        .inspect_err(|_| {
+        let reset_client = DropGuard::new((), |()| {
             self.connect = None;
             self.session = None;
-        })?;
+        });
+        let flags = match server.scheme {
+            UrlScheme::Http => 0,
+            UrlScheme::Https => 0x0080_0000,
+        };
+        // SAFETY: method and path are NUL-terminated and connect is valid.
+        let request = Self::non_null_handle(
+            unsafe {
+                WinHttpOpenRequest(
+                    connect.as_ptr(),
+                    METHOD_HEAD_WIDE.as_ptr(),
+                    PATH_ROOT_WIDE.as_ptr(),
+                    null(),
+                    null(),
+                    null(),
+                    flags,
+                )
+            },
+            "WinHttpOpenRequest",
+            context,
+        )?;
+        for (opt, val, op) in [
+            (63_u32, 0x0007_u32, "WinHttpSetOption DISABLE_FEATURE"),
+            (91, 64 * 1024, "WinHttpSetOption MAX_RESPONSE_HEADER_SIZE"),
+        ] {
+            Self::try_set_dword_option(&request, opt, val)
+                .map_err(|code| Self::windows_error(op, code, context))?;
+        }
+        let request_start = Instant::now();
+        // SAFETY: request is valid and no additional request body or headers are needed for HEAD.
+        let sent = unsafe { WinHttpSendRequest(request.0.as_ptr(), null(), 0, null(), 0, 0, 0) };
+        (sent != 0_i32).ok_or_else(|| Self::last_error("WinHttpSendRequest", context))?;
+        // SAFETY: request is a valid request handle and no reserved pointer is required.
+        let recvd = unsafe { WinHttpReceiveResponse(request.0.as_ptr(), null_mut()) };
+        (recvd != 0_i32).ok_or_else(|| Self::last_error("WinHttpReceiveResponse", context))?;
+        let response_received = Instant::now();
+        DropGuard::dismiss(reset_client);
         let mut time_headers = FreshTimeHeaders::default();
         let ensure_wide = |buf: &mut Vec<u16>, min_len: usize| -> Result<()> {
             if buf.len() < min_len {
