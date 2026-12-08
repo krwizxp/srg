@@ -817,7 +817,6 @@
 			width: 100%
 		}
 		textarea {
-			field-sizing: content;
 			resize: vertical;
 			min-height: 120px;
 			max-height: 420px;
@@ -2152,8 +2151,7 @@
 	<header class="site-header">
 		<div class="header-inner">
 			<a aria-label="SRG 역지오코딩 상단으로 이동" class="site-brand" href="#app">
-				<img alt="" aria-hidden="true" class="brand-mark" decoding="async" height="38" src="./icon.svg?v=7"
-					width="38">
+				<img alt="" class="brand-mark" decoding="async" height="38" src="./icon.svg?v=7" width="38">
 				<h1>SRG 역지오코딩</h1>
 			</a>
 			<ol aria-label="작업 단계" class="steps">
@@ -2668,10 +2666,6 @@
 		const NO_SCROLL = { preventScroll: true };
 		const canFocus = el => Boolean(el?.isConnected && !el.disabled && el.getClientRects().length);
 		const totalPages = (count = state.visibleIndices.length) => Math.max(1, Math.ceil(count / pageSize));
-		const COORD_TAIL =
-			/[^\S\r\n]*[:：][^\S\r\n]*([+-]?\d+(?:\.\d+)?)[^\S\r\n]*[,，][^\S\r\n]*([+-]?\d+(?:\.\d+)?)(?![\d.eE+-])/y;
-		const RX_INLINE_WS = /[^\S\r\n]/;
-		const isInlineWs = ch => ch === " " || ch === "\t" || (ch !== "\n" && ch !== "\r" && RX_INLINE_WS.test(ch));
 		const RX_CSV_QUOTE = /[",\r\n]/;
 		const csvEsc = s => {
 			if (!s) return "";
@@ -2690,8 +2684,9 @@
 			BULK_HARD_LIMIT: 5_000,
 			INPUT_FILE_HARD_LIMIT: 64 * 1024 * 1024,
 			INPUT_LINE_HARD_LIMIT: 1_000_000,
+			PARSE_WORKER_MIN_BYTES: 32_768,
 			CACHE_DB_NAME: "srg-revgeo-cache",
-			CACHE_DB_VERSION: 4,
+			CACHE_DB_VERSION: 5,
 			CACHE_STORE: "nominatim-reverse",
 			CACHE_PARSER_VERSION: 3,
 			CACHE_MAX: 10_000,
@@ -2809,7 +2804,7 @@
 				countryName: kind === "WORLD" ? fields.country || (countryCode ? (countryNames ??= new Intl.DisplayNames("ko", { type: "region" })).of(countryCode.toUpperCase()) : "") : "",
 			};
 		}
-		const CACHE_KEY_PREFIX = `geocodejson:zoom=${CONFIG.REVERSE_ZOOM}:lang=ko:${CONFIG.CACHE_PARSER_VERSION}:`;
+		const CACHE_KEY_PREFIX = `geocodejson:zoom=${CONFIG.REVERSE_ZOOM}:lang=ko:${CONFIG.CACHE_PARSER_VERSION}:b4:`;
 		const mapPopover = byId("map-popover");
 		const mapAnchors = queryAll("#map-popover-links a");
 		const MAP_BUILDERS = [
@@ -3264,24 +3259,38 @@
 			return promise;
 		};
 		const cancelReader = readable => readable?.cancel().catch(() => { });
-		async function parseFile(file, signal) {
-			if (file.size > CONFIG.INPUT_FILE_HARD_LIMIT) throw new InputError(
+		async function parseFileStream(file, limits, signal, yieldFn) {
+			const makeInputError = (message, cause) => {
+				const err = new Error(message, cause ? { cause } : undefined);
+				err.name = "InputError";
+				return err;
+			};
+			if (file.size > limits.fileLimit) throw makeInputError(
 				"입력 파일은 최대 64 MiB입니다. 파일을 나누어 다시 불러와 주세요.",
 			);
+			const coordTail =
+				/[^\S\r\n]*[:：][^\S\r\n]*([+-]?\d+(?:\.\d+)?)[^\S\r\n]*[,，][^\S\r\n]*([+-]?\d+(?:\.\d+)?)(?![\d.eE+-])/y;
+			const rxInlineWs = /[^\S\r\n]/;
+			const isWs = ch => ch === " " || ch === "\t" || (ch !== "\n" && ch !== "\r" && rxInlineWs.test(ch));
+			const bucketCoord = value => {
+				const rounded = Math.round(value * 1e4) / 1e4;
+				const text = Object.is(rounded, -0) ? "0" : rounded.toFixed(4);
+				return text.includes(".") ? text.replace(/\.?0+$/, "") : text;
+			};
 			const out = [];
 			let invalidCount = 0;
 			let lastYield = performance.now();
 			const reader = file.stream().getReader();
 			const decoder = new TextDecoder("utf-8", { fatal: true });
-			const abort = () => { void cancelReader(reader); };
-			on(signal, "abort", abort, { once: true });
+			const cancelStream = () => reader.cancel().catch(() => { });
+			const abort = () => { void cancelStream(); };
+			if (signal) signal.addEventListener("abort", abort, { once: true });
 			const parts = [];
 			let length = 0, trailingCr = false;
-			const lineLimitMessage = `입력 파일의 한 줄이 허용 길이 ${fmt(CONFIG.INPUT_LINE_HARD_LIMIT)}자를 초과했습니다.`;
 			const append = part => {
 				if (!part) return;
 				length += part.length;
-				if (length > CONFIG.INPUT_LINE_HARD_LIMIT) throw new InputError(lineLimitMessage);
+				if (length > limits.lineLimit) throw makeInputError(limits.lineLimitMessage);
 				parts.push(part);
 			};
 			const emit = () => {
@@ -3294,43 +3303,41 @@
 				let kw = text.indexOf("위경도", from);
 				while (kw !== -1 && kw + 3 <= to) {
 					let p = kw;
-					while (p > from && isInlineWs(text[p - 1])) p--;
+					while (p > from && isWs(text[p - 1])) p--;
 					let set = null;
 					if (p >= from + 4 && text.charCodeAt(p - 1) === 0xad6d && text.startsWith("대한민국", p - 4)) set = "KR";
 					else if (p >= from + 2 && text.charCodeAt(p - 1) === 0xacc4 && text.charCodeAt(p - 2) === 0xc138)
 						set = "WORLD";
 					if (!set) { kw = text.indexOf("위경도", kw + 3); continue; }
-					COORD_TAIL.lastIndex = kw + 3;
-					const m = COORD_TAIL.exec(text);
-					if (!m || COORD_TAIL.lastIndex > to) {
+					coordTail.lastIndex = kw + 3;
+					const m = coordTail.exec(text);
+					if (!m || coordTail.lastIndex > to) {
 						invalidCount++;
 						kw = text.indexOf("위경도", kw + 3);
 					} else {
 						const lat = m[1], lon = m[2], fLat = +lat, fLon = +lon;
 						if (!(Math.abs(fLat) <= 90 && Math.abs(fLon) <= 180)) invalidCount++;
 						else {
-							if (out.length >= CONFIG.BULK_HARD_LIMIT) throw new InputError(
-								`공용 Nominatim 보호를 위해 한 번에 ${fmt(CONFIG.BULK_HARD_LIMIT)}개까지만 조회할 수 있습니다. 더 큰 작업은 자체 Nominatim 또는 상용 지오코딩 서비스를 사용해 주세요.`,
-							);
+							if (out.length >= limits.bulkLimit) throw makeInputError(limits.bulkLimitMessage);
 							out.push({
-								set, latStr: lat, lonStr: lon, cacheKey: fLat + "," + fLon,
+								set, latStr: lat, lonStr: lon, cacheKey: `${bucketCoord(fLat)},${bucketCoord(fLon)}`,
 								result: null, _status: null, _kind: null, _search: null, _lat6: null, _lon6: null,
 							});
 						}
-						kw = text.indexOf("위경도", COORD_TAIL.lastIndex);
+						kw = text.indexOf("위경도", coordTail.lastIndex);
 					}
 				}
 			};
 			try {
 				for (; ;) {
-					signal.throwIfAborted();
+					signal?.throwIfAborted();
 					const { value, done } = await reader.read();
-					signal.throwIfAborted();
+					signal?.throwIfAborted();
 					let chunk;
 					try {
 						chunk = decoder.decode(value, { stream: !done });
 					} catch (err) {
-						throw new InputError("입력 파일을 UTF-8 텍스트로 저장한 뒤 다시 불러와 주세요.", { cause: err });
+						throw makeInputError("입력 파일을 UTF-8 텍스트로 저장한 뒤 다시 불러와 주세요.", err);
 					}
 					if (!chunk && !done) continue;
 					let start = 0;
@@ -3367,17 +3374,17 @@
 					const bodyEnd = trailingCr
 						? (lastCr === 0 ? -1 : Math.max(chunk.lastIndexOf("\n", lastCr - 1), chunk.lastIndexOf("\r", lastCr - 1)))
 						: lastNl;
-					if (bodyEnd - start > CONFIG.INPUT_LINE_HARD_LIMIT) {
+					if (bodyEnd - start > limits.lineLimit) {
 						const lineBreak = /[\r\n]/g;
 						lineBreak.lastIndex = start;
 						let end;
 						while ((end = lineBreak.exec(chunk)) && end.index <= bodyEnd) {
-							if (end.index - start > CONFIG.INPUT_LINE_HARD_LIMIT) throw new InputError(lineLimitMessage);
+							if (end.index - start > limits.lineLimit) throw makeInputError(limits.lineLimitMessage);
 							consumeText(chunk, start, end.index);
 							start = lineBreak.lastIndex;
-							if (performance.now() - lastYield >= 8) {
-								await yieldToMain();
-								signal.throwIfAborted();
+							if (yieldFn && performance.now() - lastYield >= 8) {
+								await yieldFn();
+								signal?.throwIfAborted();
 								lastYield = performance.now();
 							}
 						}
@@ -3387,19 +3394,89 @@
 					}
 					append(chunk.slice(start, trailingCr ? lastCr : chunk.length));
 					if (done) break;
-					if (performance.now() - lastYield >= 8) {
-						await yieldToMain();
-						signal.throwIfAborted();
+					if (yieldFn && performance.now() - lastYield >= 8) {
+						await yieldFn();
+						signal?.throwIfAborted();
 						lastYield = performance.now();
 					}
 				}
 				if (trailingCr || length) consumeText(emit());
 			} finally {
-				signal.removeEventListener("abort", abort);
-				await cancelReader(reader);
+				if (signal) signal.removeEventListener("abort", abort);
+				await cancelStream();
 				reader.releaseLock();
 			}
 			return { records: out, invalidCount };
+		}
+		let activeParseWorker = null, activeParseWorkerUrl = null;
+		function cleanupParseWorker() {
+			if (activeParseWorker) {
+				activeParseWorker.terminate();
+				activeParseWorker = null;
+			}
+			if (activeParseWorkerUrl) {
+				URL.revokeObjectURL(activeParseWorkerUrl);
+				activeParseWorkerUrl = null;
+			}
+		}
+		function parseFileInWorker(file, limits, signal) {
+			signal.throwIfAborted();
+			cleanupParseWorker();
+			const workerCode = `${parseFileStream.toString()}\nself.onmessage=async({data})=>{try{const result=await parseFileStream(data.file,data.limits,null,null);self.postMessage({ok:true,result});}catch(err){self.postMessage({ok:false,name:err?.name||"Error",message:String(err?.message||err)});}};`;
+			const url = activeParseWorkerUrl = URL.createObjectURL(new Blob([workerCode], { type: "text/javascript" }));
+			let worker;
+			try {
+				worker = activeParseWorker = new Worker(url);
+			} catch (err) {
+				cleanupParseWorker();
+				return Promise.reject(Object.assign(new Error("Worker unavailable", { cause: err }), { fallback: true }));
+			}
+			return new Promise((resolve, reject) => {
+				let settled = false;
+				const finish = (cb, value) => {
+					if (settled) return;
+					settled = true;
+					signal.removeEventListener("abort", onAbort);
+					if (activeParseWorker === worker) activeParseWorker = null;
+					worker.terminate();
+					if (activeParseWorkerUrl === url) activeParseWorkerUrl = null;
+					URL.revokeObjectURL(url);
+					cb(value);
+				};
+				const onAbort = () => finish(reject, signal.reason ?? new DOMException("파일 분석을 중지했습니다.", "AbortError"));
+				on(signal, "abort", onAbort, { once: true });
+				worker.onmessage = ({ data }) => {
+					if (data?.ok) finish(resolve, data.result);
+					else finish(reject, data?.name === "InputError" ? new InputError(data.message) : new Error(data?.message || "파일 분석 실패"));
+				};
+				worker.onerror = event => {
+					event.preventDefault();
+					finish(reject, Object.assign(new Error(event.message || "Worker parse error"), { fallback: true }));
+				};
+				worker.postMessage({ file, limits });
+			});
+		}
+		async function parseFile(file, signal) {
+			const limits = {
+				fileLimit: CONFIG.INPUT_FILE_HARD_LIMIT,
+				lineLimit: CONFIG.INPUT_LINE_HARD_LIMIT,
+				bulkLimit: CONFIG.BULK_HARD_LIMIT,
+				lineLimitMessage: `입력 파일의 한 줄이 허용 길이 ${fmt(CONFIG.INPUT_LINE_HARD_LIMIT)}자를 초과했습니다.`,
+				bulkLimitMessage: `공용 Nominatim 보호를 위해 한 번에 ${fmt(CONFIG.BULK_HARD_LIMIT)}개까지만 조회할 수 있습니다. 더 큰 작업은 자체 Nominatim 또는 상용 지오코딩 서비스를 사용해 주세요.`,
+			};
+			if (file.size >= CONFIG.PARSE_WORKER_MIN_BYTES && location.protocol !== "file:" && typeof Worker === "function" && typeof Blob === "function" && typeof URL?.createObjectURL === "function") {
+				try {
+					return await parseFileInWorker(file, limits, signal);
+				} catch (err) {
+					if (!err?.fallback || signal.aborted) throw err;
+				}
+			}
+			try {
+				return await parseFileStream(file, limits, signal, yieldToMain);
+			} catch (err) {
+				if (err?.name === "InputError" && !(err instanceof InputError)) throw new InputError(err.message, { cause: err });
+				throw err;
+			}
 		}
 		const parsedCache = new Map();
 		const CACHE_PRUNE_EVERY = 32;
@@ -3462,7 +3539,7 @@
 					const store = db.objectStoreNames.contains(CONFIG.CACHE_STORE)
 						? req.transaction.objectStore(CONFIG.CACHE_STORE)
 						: db.createObjectStore(CONFIG.CACHE_STORE, { keyPath: "key" });
-					if (event.oldVersion < 3) store.clear();
+					if (event.oldVersion < CONFIG.CACHE_DB_VERSION) store.clear();
 					if (!store.indexNames.contains("savedAt")) store.createIndex("savedAt", "savedAt");
 				};
 				req.onsuccess = () => {
@@ -3674,6 +3751,7 @@
 			}
 		}
 		async function pauseTask(task, message = "일시정지됨", type = "stopped") {
+			if (state.task !== task) return;
 			state.setStatus("paused");
 			showStatus(message, type);
 			const { promise, resolve } = Promise.withResolvers();
@@ -3683,7 +3761,8 @@
 			task.resume = null;
 		}
 		async function processRecords(task) {
-			const records = state.records, total = records.length, totalDisp = fmt(total), signal = task.controller.signal;
+			const gen = state.generation, records = state.records, total = records.length, totalDisp = fmt(total), signal = task.controller.signal;
+			const isCurrent = () => state.task === task && state.generation === gen && !signal.aborted;
 			let lastStatusAt = 0, lastYield = performance.now();
 			const reportProgress = (force = false) => {
 				const now = performance.now();
@@ -3710,10 +3789,10 @@
 				lastYield = performance.now();
 			};
 			let memNow = Date.now(), memHits = 0;
-			for (let i = 0; i < total && !signal.aborted; i++) {
+			for (let i = 0; i < total && isCurrent(); i++) {
 				if (state.status === "pausing") {
 					await pauseTask(task);
-					if (signal.aborted) break;
+					if (!isCurrent()) break;
 					memNow = Date.now();
 				}
 				const record = records[i];
@@ -3727,42 +3806,46 @@
 				commitResult(i, parsed, false);
 				if (((++memHits & 63) === 0 || state.processed === total) && reportProgress() - lastYield >= 8) {
 					await yieldAndReset();
+					if (!isCurrent()) break;
 					memNow = Date.now();
 				}
 			}
-			if (persistentCache.size && !signal.aborted) {
+			if (persistentCache.size && isCurrent()) {
 				try { await readDiskCache(persistentCache, signal); }
 				catch (err) { if (!signal.aborted) throw err; }
 				let diskHits = 0;
 				for (const i of unresolved) {
-					if (signal.aborted) break;
+					if (!isCurrent()) break;
 					if (state.status === "pausing") {
 						await pauseTask(task);
-						if (signal.aborted) break;
+						if (!isCurrent()) break;
 					}
 					const cacheKey = records[i].cacheKey, row = persistentCache.get(cacheKey);
 					if (!row) continue;
 					putMemoryCache(cacheKey, row.parsed, row.savedAt);
 					commitResult(i, row.parsed, false);
-					if (((++diskHits & 63) === 0 || state.processed === total) && reportProgress() - lastYield >= 8) await yieldAndReset();
+					if (((++diskHits & 63) === 0 || state.processed === total) && reportProgress() - lastYield >= 8) {
+						await yieldAndReset();
+						if (!isCurrent()) break;
+					}
 				}
 			}
-			queuePage();
-			for (let i = 0; i < total && !signal.aborted; i++) {
+			if (isCurrent()) queuePage();
+			for (let i = 0; i < total && isCurrent(); i++) {
 				if (records[i].result) continue;
 				const i1 = i + 1;
 				try {
 					if (state.status === "pausing" || !navigator.onLine) {
 						const offline = !navigator.onLine;
 						await pauseTask(task, offline ? '네트워크가 오프라인입니다. 연결 후 "재개"를 눌러주세요.' : undefined, offline ? "warn" : "stopped");
-						if (signal.aborted) break;
+						if (!isCurrent()) break;
 						if (offline && !navigator.onLine) {
 							i--;
 							continue;
 						}
 						if (!state.isStopping) showStatus("재개합니다…");
 					}
-					if (state.task !== task || !state.isRunning) break;
+					if (!isCurrent() || !state.isRunning) break;
 					const r = records[i], cacheKey = r.cacheKey;
 					let parsed = getMemoryCache(cacheKey);
 					const cacheHit = parsed !== undefined;
@@ -3770,32 +3853,35 @@
 						if (!cacheHit) {
 							const url = `https://nominatim.openstreetmap.org/reverse?format=geocodejson&zoom=${CONFIG.REVERSE_ZOOM}&accept-language=ko&lat=${r.latStr}&lon=${r.lonStr}`;
 							parsed = parseGeocode(await fetchWithRetry(url, signal, (message, announce) => {
-								if (state.task !== task || state.status !== "running" || signal.aborted) return;
+								if (!isCurrent() || state.status !== "running") return;
 								paintStatus(message, "info");
 								if (announce) announceStatus(message);
 							}));
 							signal.throwIfAborted();
+							if (!isCurrent()) break;
 							putMemoryCache(cacheKey, parsed);
 							cacheBatch.push({ cacheKey, parsed });
 							if (cacheBatch.length >= 8) await flushCache();
 						}
 					} catch (err) {
 						if (signal.aborted && err?.name === "AbortError") break;
+						if (!isCurrent()) break;
 						if (!navigator.onLine) {
 							await pauseTask(task, '네트워크 연결이 끊겼습니다. 연결 후 "재개"를 눌러주세요.', "warn");
-							if (signal.aborted) break;
+							if (!isCurrent()) break;
 							i--;
 							continue;
 						}
 						parsed = { addr: null, error: errorMessage(err), kind: "에러" };
 					}
-					if (signal.aborted) break;
+					if (!isCurrent()) break;
 					commitResult(i, parsed, true);
 					const now = reportProgress(state.processed === total);
 					if (parsed.error && !state.isStopping) showStatus(`조회 실패: (${fmt(i1)}/${totalDisp}) ${parsed.error}`, "error");
 					if (cacheHit && now - lastYield >= 8) await yieldAndReset();
 				} catch (err) {
 					if (signal.aborted && err?.name === "AbortError") break;
+					if (state.task !== task || state.generation !== gen) break;
 					console.error(err);
 					task.resume = null;
 					finishTask(`오류로 중단됨: (${fmt(i1)}/${totalDisp}) ${errorMessage(err)}`, "error");
@@ -3803,7 +3889,7 @@
 				}
 			}
 			await flushCache();
-			if (state.task !== task) return;
+			if (state.task !== task || state.generation !== gen) return;
 			if (pageFrame !== null) {
 				cancelAnimationFrame(pageFrame);
 				renderPage();
@@ -3925,8 +4011,10 @@
 			return exportTask;
 		}
 		async function handleParse() {
+			if (state.task !== null) return false;
 			const file = state.pendingFile || state.droppedFile;
 			if (!file) return showStatus("파일을 선택해 주세요.", "warn");
+			const gen = state.generation;
 			const task = state.task = { status: "parsing", controller: new AbortController(), resume: null };
 			updateUIState();
 			showStatus("좌표 추출 중…");
@@ -3937,7 +4025,7 @@
 			};
 			try {
 				const { records, invalidCount } = await parseFile(file, task.controller.signal);
-				if (state.task !== task) return;
+				if (state.task !== task || state.generation !== gen) return false;
 				task.controller.signal.throwIfAborted();
 				analysis.textContent = invalidCount ? `${fmt(invalidCount)}개 제외 · 형식·좌표 범위 확인` : "";
 				if (!records.length) return fail("좌표가 없습니다. 형식을 확인하세요.", "warn");
@@ -3952,7 +4040,7 @@
 				showStatus("좌표 추출 완료", invalidCount ? "warn" : "success");
 				return true;
 			} catch (err) {
-				if (state.task !== task) return;
+				if (state.task !== task || state.generation !== gen) return false;
 				if (err?.name === "AbortError") return fail("파일 분석을 중지했습니다.", "stopped");
 				analysis.textContent = "";
 				if (err instanceof InputError) return fail(err.message, "warn");
@@ -4864,12 +4952,15 @@
 		on(helpTrigger, "click", () => closeSettings(false));
 		on(helpDialog, "close", () => { if (canFocus(helpTrigger)) helpTrigger.focus(NO_SCROLL); });
 		on(window, "pagehide", () => {
+			cleanupParseWorker();
 			revokeDownloadUrl();
 			filterViewportPaused = true;
 			clearFilterViewport();
 			dismissNotice(false);
 			unloadMap();
 		});
+		if (CSS.supports("field-sizing", "content"))
+			for (const el of queryAll("textarea")) el.style.fieldSizing = "content";
 		updateFilterSummary();
 		adaptLayout();
 		updateUIState();
