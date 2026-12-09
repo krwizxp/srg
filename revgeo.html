@@ -2687,7 +2687,7 @@
 			INPUT_LINE_HARD_LIMIT: 1_000_000,
 			PARSE_WORKER_MIN_BYTES: 32_768,
 			CACHE_DB_NAME: "srg-revgeo-cache",
-			CACHE_DB_VERSION: 5,
+			CACHE_DB_VERSION: 4,
 			CACHE_STORE: "nominatim-reverse",
 			CACHE_PARSER_VERSION: 3,
 			CACHE_MAX: 10_000,
@@ -2805,7 +2805,7 @@
 				countryName: kind === "WORLD" ? fields.country || (countryCode ? (countryNames ??= new Intl.DisplayNames("ko", { type: "region" })).of(countryCode.toUpperCase()) : "") : "",
 			};
 		}
-		const CACHE_KEY_PREFIX = `geocodejson:zoom=${CONFIG.REVERSE_ZOOM}:lang=ko:${CONFIG.CACHE_PARSER_VERSION}:b4:`;
+		const CACHE_KEY_PREFIX = `geocodejson:zoom=${CONFIG.REVERSE_ZOOM}:lang=ko:${CONFIG.CACHE_PARSER_VERSION}:`;
 		const mapPopover = byId("map-popover");
 		const mapAnchors = queryAll("#map-popover-links a");
 		const MAP_BUILDERS = [
@@ -3273,11 +3273,6 @@
 				/[^\S\r\n]*[:：][^\S\r\n]*([+-]?\d+(?:\.\d+)?)[^\S\r\n]*[,，][^\S\r\n]*([+-]?\d+(?:\.\d+)?)(?![\d.eE+-])/y;
 			const rxInlineWs = /[^\S\r\n]/;
 			const isWs = ch => ch === " " || ch === "\t" || (ch !== "\n" && ch !== "\r" && rxInlineWs.test(ch));
-			const bucketCoord = value => {
-				const rounded = Math.round(value * 1e4) / 1e4;
-				const text = Object.is(rounded, -0) ? "0" : rounded.toFixed(4);
-				return text.includes(".") ? text.replace(/\.?0+$/, "") : text;
-			};
 			const out = [];
 			let invalidCount = 0;
 			let lastYield = performance.now();
@@ -3321,7 +3316,7 @@
 						else {
 							if (out.length >= limits.bulkLimit) throw makeInputError(limits.bulkLimitMessage);
 							out.push({
-								set, latStr: lat, lonStr: lon, cacheKey: `${bucketCoord(fLat)},${bucketCoord(fLon)}`,
+								set, latStr: lat, lonStr: lon, cacheKey: fLat + "," + fLon,
 								result: null, _status: null, _kind: null, _search: null, _lat6: null, _lon6: null,
 							});
 						}
@@ -3540,7 +3535,7 @@
 					const store = db.objectStoreNames.contains(CONFIG.CACHE_STORE)
 						? req.transaction.objectStore(CONFIG.CACHE_STORE)
 						: db.createObjectStore(CONFIG.CACHE_STORE, { keyPath: "key" });
-					if (event.oldVersion < CONFIG.CACHE_DB_VERSION) store.clear();
+					if (event.oldVersion < 3) store.clear();
 					if (!store.indexNames.contains("savedAt")) store.createIndex("savedAt", "savedAt");
 				};
 				req.onsuccess = () => {
