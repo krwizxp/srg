@@ -260,7 +260,13 @@ unsafe extern "C" fn write_callback(
     if !is_header {
         return len;
     }
-    let line = bytes.trim_suffix(b"\n").trim_suffix(b"\r");
+    let Some(raw_line) = bytes.strip_suffix(b"\n") else {
+        capture.error = Some(Cow::Borrowed(
+            "HTTP HEAD 응답 헤더 줄이 개행으로 끝나지 않았습니다.",
+        ));
+        return 0;
+    };
+    let line = raw_line.trim_suffix(b"\r");
     if line.starts_with(b"HTTP/") {
         capture.current_block = Some(FreshTimeHeaders::default());
         return len;
