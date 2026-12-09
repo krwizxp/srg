@@ -817,6 +817,7 @@
 			width: 100%
 		}
 		textarea {
+			field-sizing: content;
 			resize: vertical;
 			min-height: 120px;
 			max-height: 420px;
@@ -4959,8 +4960,6 @@
 			dismissNotice(false);
 			unloadMap();
 		});
-		if (CSS.supports("field-sizing", "content"))
-			for (const el of queryAll("textarea")) el.style.fieldSizing = "content";
 		updateFilterSummary();
 		adaptLayout();
 		updateUIState();
