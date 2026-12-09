@@ -2685,7 +2685,7 @@
 			BULK_HARD_LIMIT: 5_000,
 			INPUT_FILE_HARD_LIMIT: 64 * 1024 * 1024,
 			INPUT_LINE_HARD_LIMIT: 1_000_000,
-			PARSE_WORKER_MIN_BYTES: 32_768,
+			PARSE_WORKER_MIN_BYTES: 1_048_576,
 			CACHE_DB_NAME: "srg-revgeo-cache",
 			CACHE_DB_VERSION: 4,
 			CACHE_STORE: "nominatim-reverse",
@@ -3404,27 +3404,15 @@
 			}
 			return { records: out, invalidCount };
 		}
-		let activeParseWorker = null, activeParseWorkerUrl = null;
-		function cleanupParseWorker() {
-			if (activeParseWorker) {
-				activeParseWorker.terminate();
-				activeParseWorker = null;
-			}
-			if (activeParseWorkerUrl) {
-				URL.revokeObjectURL(activeParseWorkerUrl);
-				activeParseWorkerUrl = null;
-			}
-		}
 		function parseFileInWorker(file, limits, signal) {
 			signal.throwIfAborted();
-			cleanupParseWorker();
 			const workerCode = `${parseFileStream.toString()}\nself.onmessage=async({data})=>{try{const result=await parseFileStream(data.file,data.limits,null,null);self.postMessage({ok:true,result});}catch(err){self.postMessage({ok:false,name:err?.name||"Error",message:String(err?.message||err)});}};`;
-			const url = activeParseWorkerUrl = URL.createObjectURL(new Blob([workerCode], { type: "text/javascript" }));
-			let worker;
+			let url, worker;
 			try {
-				worker = activeParseWorker = new Worker(url);
+				url = URL.createObjectURL(new Blob([workerCode], { type: "text/javascript" }));
+				worker = new Worker(url);
 			} catch (err) {
-				cleanupParseWorker();
+				if (url) URL.revokeObjectURL(url);
 				return Promise.reject(Object.assign(new Error("Worker unavailable", { cause: err }), { fallback: true }));
 			}
 			return new Promise((resolve, reject) => {
@@ -3433,23 +3421,28 @@
 					if (settled) return;
 					settled = true;
 					signal.removeEventListener("abort", onAbort);
-					if (activeParseWorker === worker) activeParseWorker = null;
 					worker.terminate();
-					if (activeParseWorkerUrl === url) activeParseWorkerUrl = null;
 					URL.revokeObjectURL(url);
 					cb(value);
 				};
 				const onAbort = () => finish(reject, signal.reason ?? new DOMException("파일 분석을 중지했습니다.", "AbortError"));
+				const fallback = cause => finish(reject, Object.assign(new Error("Worker parse error", { cause }), { fallback: true }));
 				on(signal, "abort", onAbort, { once: true });
 				worker.onmessage = ({ data }) => {
 					if (data?.ok) finish(resolve, data.result);
-					else finish(reject, data?.name === "InputError" ? new InputError(data.message) : new Error(data?.message || "파일 분석 실패"));
+					else if (data?.name === "InputError") finish(reject, new InputError(data.message));
+					else fallback(data?.message);
 				};
 				worker.onerror = event => {
 					event.preventDefault();
-					finish(reject, Object.assign(new Error(event.message || "Worker parse error"), { fallback: true }));
+					fallback(event.message);
 				};
-				worker.postMessage({ file, limits });
+				on(worker, "messageerror", fallback);
+				try {
+					worker.postMessage({ file, limits });
+				} catch (err) {
+					fallback(err);
+				}
 			});
 		}
 		async function parseFile(file, signal) {
@@ -3460,7 +3453,8 @@
 				lineLimitMessage: `입력 파일의 한 줄이 허용 길이 ${fmt(CONFIG.INPUT_LINE_HARD_LIMIT)}자를 초과했습니다.`,
 				bulkLimitMessage: `공용 Nominatim 보호를 위해 한 번에 ${fmt(CONFIG.BULK_HARD_LIMIT)}개까지만 조회할 수 있습니다. 더 큰 작업은 자체 Nominatim 또는 상용 지오코딩 서비스를 사용해 주세요.`,
 			};
-			if (file.size >= CONFIG.PARSE_WORKER_MIN_BYTES && location.protocol !== "file:" && typeof Worker === "function" && typeof Blob === "function" && typeof URL?.createObjectURL === "function") {
+			if (file.size >= CONFIG.PARSE_WORKER_MIN_BYTES && location.protocol !== "file:" && navigator.vendor === "Google Inc."
+				&& typeof Worker === "function" && typeof Blob === "function" && typeof URL?.createObjectURL === "function") {
 				try {
 					return await parseFileInWorker(file, limits, signal);
 				} catch (err) {
@@ -4948,7 +4942,7 @@
 		on(helpTrigger, "click", () => closeSettings(false));
 		on(helpDialog, "close", () => { if (canFocus(helpTrigger)) helpTrigger.focus(NO_SCROLL); });
 		on(window, "pagehide", () => {
-			cleanupParseWorker();
+			if (state.status === "parsing") state.task.controller.abort();
 			revokeDownloadUrl();
 			filterViewportPaused = true;
 			clearFilterViewport();
