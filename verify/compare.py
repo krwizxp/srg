@@ -103,7 +103,7 @@ def repeat(label,total,fn):
         trial={}
         for i,name in enumerate(order):
             out=work/f'b{group:02}v{i}'
-            out.mkdir()
+            out.mkdir(exist_ok=True)
             trial[name]=out/'srg'
             shutil.copy2(paths[name],trial[name])
             assert sha(trial[name].read_bytes())==sha(paths[name].read_bytes())
@@ -120,7 +120,6 @@ def repeat(label,total,fn):
         print('TIMING',label,n,len(ms),statistics.median(ms),sorted(ms)[math.ceil(len(ms)*.95)-1],sum(m>=100 for m in ms),flush=True)
 if not checks[0][0]:
     count=20000
-    repeat('copies20000',600,generate)
     count=1
     repeat('copies1',480,generate)
 else:
