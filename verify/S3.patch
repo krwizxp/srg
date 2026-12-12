@@ -1,0 +1,35 @@
+--- a/src/batch.rs
++++ b/src/batch.rs
+@@ -80,6 +80,7 @@
+         writer: output_file.writer(),
+     });
+     let coordinator = thread::current();
++    let remaining = AtomicUsize::new(threads);
+     let (worker_outcome, user_cancelled) =
+         scope(|scope_ctx| -> Result<(Option<WorkerFailure>, bool)> {
+             let mut handles = Vec::new();
+@@ -91,8 +92,12 @@
+                 let loop_cnt = base_cnt.strict_add(usize::from(worker_idx < rem));
+                 let (writer, stop, done, wake) =
+                     (&writer_lock, &cancelled, &processed, &coordinator);
++                let active = &remaining;
+                 match thread::Builder::new().spawn_scoped(scope_ctx, move || {
+-                    let _unpark = DropGuard::new(wake, thread::Thread::unpark);
++                    let _unpark = DropGuard::new(wake, |coordinator_thread| {
++                        active.fetch_sub(1, Ordering::Release);
++                        coordinator_thread.unpark();
++                    });
+                     (|| {
+                         let mut chunk = WorkerChunk::default();
+                         let cap = WORKER_CHUNK_CAPACITY.min(loop_cnt.strict_mul(BUFFER_SIZE));
+@@ -145,9 +150,7 @@
+                 }
+             }
+             let (mut last_progress, mut user_cancelled) = (start_time, false);
+-            while !cancelled.load(Ordering::Relaxed)
+-                && handles.iter().any(|handle| !handle.is_finished())
+-            {
++            while !cancelled.load(Ordering::Relaxed) && remaining.load(Ordering::Acquire) != 0 {
+                 if let Some(input) = stop_input.as_mut() {
+                     match input.poll() {
+                         Ok(false) => {}

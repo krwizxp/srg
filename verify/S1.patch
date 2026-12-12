@@ -1,0 +1,198 @@
+--- a/src/korea_boundary.rs
++++ b/src/korea_boundary.rs
+@@ -35,9 +35,9 @@
+     LazyLock::new(|| BoundaryIndex::try_from((DATA, PARTS.len())));
+ const CACHE_BYTES: usize = 896 * 1024;
+ const CACHE_PAGES: usize = 4096;
+-static DATA: &[u8] = include_bytes!("../data/korea-boundary-v4/index.bin");
++static DATA: &[u8] = include_bytes!("../data/korea-boundary-v4/compact.bin");
+ const HEADER_SIZE: usize = 128;
+-const KOREA_TILE_BYTES: &[u8] = include_bytes!("../data/korea-boundary-v4/tile-select-v5.bin");
++
+ const KOREA_TILE_COUNT: usize = 79113;
+ static PARTS: [&[u8]; 96] = boundary_parts!([0, 1, 2, 3, 4, 5, 6, 7, 8]; [0, 1, 2, 3, 4, 5]);
+ const TILE_INSIDE: u16 = u16::MAX;
+@@ -67,7 +67,7 @@
+     polygon_count: usize,
+     ring_count: usize,
+     row_count: u16,
+-    sampler_tiles: Box<[[u8; 3]]>,
++    sampler_tiles: SamplerTiles,
+     source_hash: [u8; 32],
+     tile_states: Box<[u16]>,
+     vertex_count: usize,
+@@ -107,6 +107,7 @@
+     point: Option<Coordinates>,
+     supplemental_reads: usize,
+ }
++struct SamplerTiles(Box<[[u8; 3]]>);
+ struct TileSummary {
+     chains: Box<[ChainSummary]>,
+     parity_base: bool,
+@@ -594,24 +595,21 @@
+ }
+ impl TryFrom<(&[u8], usize)> for BoundaryIndex {
+     type Error = AppError;
+-    fn try_from((bytes, expected_parts): (&[u8], usize)) -> Result<Self> {
++    fn try_from((packed, expected_parts): (&[u8], usize)) -> Result<Self> {
++        let bytes = packed
++            .strip_prefix(b"SRGKC001")
++            .ok_or("대한민국 경계 데이터 버전 오류")?;
+         (bytes.len() >= HEADER_SIZE && bytes.starts_with(b"SRGKR004"))
+             .ok_or("대한민국 경계 데이터 버전 오류")?;
+-        let (tile_cnt, part_cnt, page_cnt) = (
+-            read_count(bytes, 12)?,
+-            read_count(bytes, 16)?,
+-            read_count(bytes, 20)?,
+-        );
+-        let (poly_cnt, ring_cnt, vert_cnt) = (
+-            read_count(bytes, 24)?,
+-            read_count(bytes, 28)?,
+-            read_count(bytes, 32)?,
+-        );
+-        let (cols, rows, scale) = (
+-            read_u32(bytes, 36)?,
+-            read_u32(bytes, 40)?,
+-            read_u32(bytes, 44)?,
+-        );
++        let tile_cnt = read_count(bytes, 12)?;
++        let part_cnt = read_count(bytes, 16)?;
++        let page_cnt = read_count(bytes, 20)?;
++        let poly_cnt = read_count(bytes, 24)?;
++        let ring_cnt = read_count(bytes, 28)?;
++        let vert_cnt = read_count(bytes, 32)?;
++        let cols = read_u32(bytes, 36)?;
++        let rows = read_u32(bytes, 40)?;
++        let scale = read_u32(bytes, 44)?;
+         (read_count(bytes, 8)? == HEADER_SIZE
+             && (1..=0x0004_0000).contains(&tile_cnt)
+             && (1..=4096).contains(&part_cnt)
+@@ -627,9 +625,10 @@
+             && scale.is_power_of_two()
+             && scale <= 256
+             && bytes.len()
+-                == HEADER_SIZE
+-                    .strict_add(tile_cnt.strict_mul(12))
++                >= HEADER_SIZE
++                    .strict_add(tile_cnt.div_ceil(4))
+                     .strict_add(part_cnt.strict_mul(48))
++                    .strict_add(0x8000)
+             && bytes.len() <= 0x0080_0000)
+             .ok_or("대한민국 경계 인덱스 구조 오류")?;
+         let bounds = [
+@@ -669,20 +668,33 @@
+             .ok_or("대한민국 경계 타일 범위 오류")?;
+         let mut source_hash = [0_u8; 32];
+         source_hash.copy_from_slice(bytes.get(96..128).ok_or("대한민국 경계 원본 식별자 오류")?);
+-        let (mut tile_states, mut mixed_tiles) = (Vec::with_capacity(tile_cnt), Vec::new());
+         let (mut next_page, mut next_ord) = (0_usize, 0_u16);
++        let tile_end = HEADER_SIZE.strict_add(tile_cnt.div_ceil(4));
++        let part_start = bytes
++            .len()
++            .strict_sub(0x8000)
++            .strict_sub(part_cnt.strict_mul(48));
++        let states = or_abort(bytes.get(HEADER_SIZE..tile_end));
++        let mut counts = or_abort(bytes.get(tile_end..part_start)).iter();
++        let mut tile_states = Vec::with_capacity(tile_cnt);
++        let mut mixed_tiles =
++            Vec::with_capacity(counts.len().min(tile_cnt).min(usize::from(TILE_OUTSIDE)));
++        if !tile_cnt.is_multiple_of(4) {
++            (or_abort(states.last()) >> ((tile_cnt & 3).strict_mul(2)) == 0)
++                .ok_or("대한민국 경계 타일 인덱스 오류")?;
++        }
+         for tn in 0..tile_cnt {
+-            let off = HEADER_SIZE.strict_add(tn.strict_mul(12));
+-            let (st_u32, first_u32, cnt_u32) = (
+-                read_u32(bytes, off)?,
+-                read_u32(bytes, off.strict_add(4))?,
+-                read_u32(bytes, off.strict_add(8))?,
+-            );
++            let st_u32 = (or_abort(states.get(tn >> 2_u32)) >> (tn & 3).strict_mul(2)) & 3;
++            let first_u32 = u32::try_from(next_page)
++                .ok()
++                .ok_or("대한민국 경계 타일 인덱스 오류")?;
++            let cnt_u32 = if st_u32 == 2 {
++                u32::from(*counts.next().ok_or("대한민국 경계 타일 인덱스 오류")?)
++            } else {
++                0
++            };
+             let cnt = cnt_u32 as usize;
+-            (st_u32 <= 2
+-                && (first_u32 as usize) == next_page
+-                && ((st_u32 == 2 && cnt > 0) || (st_u32 < 2 && cnt == 0)))
+-                .ok_or("대한민국 경계 타일 인덱스 오류")?;
++            (st_u32 <= 2 && (st_u32 != 2 || cnt > 0)).ok_or("대한민국 경계 타일 인덱스 오류")?;
+             next_page = next_page
+                 .checked_add(cnt)
+                 .filter(|&np| np <= page_cnt)
+@@ -706,7 +718,7 @@
+         (next_page == page_cnt).ok_or("대한민국 경계 타일 블록 개수 오류")?;
+         next_page = 0;
+         let mut parts = Vec::with_capacity(part_cnt);
+-        let part_start = HEADER_SIZE.strict_add(tile_cnt.strict_mul(12));
++        (counts.len() == 0).ok_or("대한민국 경계 타일 인덱스 오류")?;
+         for pn in 0..part_cnt {
+             let off = part_start.strict_add(pn.strict_mul(48));
+             let (first, count, length) = (
+@@ -756,19 +768,6 @@
+                 word & (word >> 1_u32) & 0x5555_5555_5555_5555_u64 == 0
+             })
+             .ok_or("대한민국 세부 격자 상태 오류")?;
+-        (KOREA_TILE_BYTES.len() == 0x8000).ok_or("대한민국 좌표 타일 인덱스 길이 오류")?;
+-        let mut selected = Vec::with_capacity(KOREA_TILE_COUNT);
+-        for (wi, chunk) in KOREA_TILE_BYTES.as_chunks::<8>().0.iter().enumerate() {
+-            let mut bits = u64::from_le_bytes(*chunk);
+-            let [w0, w1, w2, w3, ..] = wi.to_le_bytes();
+-            let base = u32::from_le_bytes([w0, w1, w2, w3]).strict_mul(64);
+-            while bits != 0 {
+-                let [lo, mid, hi, _] = (base | bits.trailing_zeros()).to_le_bytes();
+-                selected.push([lo, mid, hi]);
+-                bits &= bits.wrapping_sub(1);
+-            }
+-        }
+-        (selected.len() == KOREA_TILE_COUNT).ok_or("대한민국 좌표 타일 개수 오류")?;
+         Ok(Self {
+             area_bounds: BoundaryAreaBounds::try_from(bounds)?,
+             atlas_states,
+@@ -790,7 +789,7 @@
+             row_count: u16::try_from(rows)
+                 .ok()
+                 .ok_or("대한민국 경계 격자 행 범위 오류")?,
+-            sampler_tiles: selected.into_boxed_slice(),
++            sampler_tiles: SamplerTiles::try_from(or_abort(bytes.last_chunk::<0x8000>()))?,
+             source_hash,
+             tile_states: tile_states.into_boxed_slice(),
+             vertex_count: vert_cnt,
+@@ -851,6 +850,7 @@
+         let &[lo, mid, hi] = self
+             .index
+             .sampler_tiles
++            .0
+             .get(selector.div_euclid(53) as usize)
+             .ok_or("대한민국 좌표 타일 선택 범위 오류")?;
+         let tile = u64::from(u32::from_le_bytes([lo, mid, hi, 0]));
+@@ -879,6 +879,24 @@
+         Ok(state)
+     }
+ }
++impl TryFrom<&[u8; 0x8000]> for SamplerTiles {
++    type Error = AppError;
++    fn try_from(tile_bytes: &[u8; 0x8000]) -> Result<Self> {
++        let mut selected = Vec::with_capacity(KOREA_TILE_COUNT);
++        for (wi, chunk) in tile_bytes.as_chunks::<8>().0.iter().enumerate() {
++            let mut bits = u64::from_le_bytes(*chunk);
++            let [w0, w1, w2, w3, ..] = wi.to_le_bytes();
++            let base = u32::from_le_bytes([w0, w1, w2, w3]).strict_mul(64);
++            while bits != 0 {
++                let [lo, mid, hi, _] = (base | bits.trailing_zeros()).to_le_bytes();
++                selected.push([lo, mid, hi]);
++                bits &= bits.wrapping_sub(1);
++            }
++        }
++        (selected.len() == KOREA_TILE_COUNT).ok_or("대한민국 좌표 타일 개수 오류")?;
++        Ok(Self(selected.into_boxed_slice()))
++    }
++}
+ fn axis_edge(origin: f64, inv_divisor: f64, index: u16) -> f64 {
+     let offset = f64::from(index) * inv_divisor;
+     origin + offset
