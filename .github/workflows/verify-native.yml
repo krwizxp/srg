@@ -1,4 +1,4 @@
-name: Intel independent repeat with identical binary control
+name: Batch cancellation worker error and restart checks
 on:
   push:
     branches: ['verify/native-20261212-kr']
@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-26-intel]
+        os: [windows-latest, macos-26-intel]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
@@ -25,4 +25,4 @@ jobs:
           RUSTUP_TOOLCHAIN: 1.100.1
         shell: bash
         run: |
-          if [[ "$RUNNER_OS" == "Windows" ]]; then python verify/intel.py; else python3 verify/intel.py; fi
+          if [[ "$RUNNER_OS" == "Windows" ]]; then python verify/stop.py; else python3 verify/stop.py; fi
