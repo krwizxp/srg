@@ -103,11 +103,11 @@ checks=[timed([e,'generate','1'],e.parents[3]) for e in paths.values()]
 assert len({r[0] for r in checks})==1
 if not checks[0][0]:
     for count in (1,20000):
-        bench('generate'+str(count),paths,240,generate)
+        bench('generate'+str(count),paths,480 if sys.platform=='darwin' else 240,generate)
 else:
     assert all(b'RDSEED' in r[2] for r in checks)
     print('NO_HARDWARE_RNG',host,flush=True)
-    bench('version',paths,60,lambda n,e:timed([e,'--version'],work)[3])
+    bench('version',paths,960,lambda n,e:timed([e,'--version'],work)[3])
 if not checks[0][0]:
     nm='ship'
     d=work/nm

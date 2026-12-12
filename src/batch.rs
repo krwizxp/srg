@@ -155,11 +155,12 @@ pub(super) fn regenerate_with_count(
                 }
             }
             let (mut last_progress, mut user_cancelled) = (start_time, false);
-            #[cfg(target_os = "macos")]
-            let workers_active = || handles.iter().any(|handle| !handle.is_finished());
-            #[cfg(not(target_os = "macos"))]
-            let workers_active = || remaining.load(Ordering::Acquire) != 0;
-            while !cancelled.load(Ordering::Relaxed) && workers_active() {
+            while !cancelled.load(Ordering::Relaxed)
+                && cfg_select! {
+                    target_os = "macos" => { handles.iter().any(|handle| !handle.is_finished()) }
+                    _ => { remaining.load(Ordering::Acquire) != 0 }
+                }
+            {
                 if let Some(input) = stop_input.as_mut() {
                     match input.poll() {
                         Ok(false) => {}
