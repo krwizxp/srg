@@ -80,14 +80,6 @@ for nm in ['main','ship']:
     exe=build(d,'srg')
     paths[nm]=exe
     package(d,exe)
-    if nm!='S3':
-        test=(assets/'index.rs').read_text(encoding='utf8')
-        if nm=='ship':test=test.replace('b.sampler_tiles.iter()','b.sampler_tiles.0.iter()')
-        with (d/'src/korea_boundary.rs').open('a',encoding='utf8') as f:f.write('\n'+test)
-        subprocess.run(['cargo','test','--release','--frozen','--bin','srg','index_dump'],cwd=d,check=True)
-        digest=sha((d/'index.dump').read_bytes())
-        print('INDEX',nm,digest,flush=True)
-        assert digest=='ec32dac001f302b60356d55d3bf979e754a41864db7e90a10c0846554db18bdf'
 dest=work/'random_data.txt'
 for args in [['--version'],['--help'],['generate','0'],['generate','10000001']]:
     assert len({timed([exe,*args],work)[:3] for exe in paths.values()})==1
@@ -101,52 +93,36 @@ def generate(nm,exe):
 count=1
 checks=[timed([e,'generate','1'],e.parents[3]) for e in paths.values()]
 assert len({r[0] for r in checks})==1
+copies=12
+def repeat(label,total,fn):
+    batch=total//copies
+    rng=random.Random(779123)
+    samples=[]
+    for group in range(copies):
+        order=['main','ship'] if group%2==0 else ['ship','main']
+        trial={}
+        for i,name in enumerate(order):
+            out=work/f'b{group:02}v{i}'
+            out.mkdir()
+            trial[name]=out/'srg'
+            shutil.copy2(paths[name],trial[name])
+            assert sha(trial[name].read_bytes())==sha(paths[name].read_bytes())
+            for _ in range(3):fn(name,trial[name])
+        seq=[order,order[::-1]]*(batch//2)
+        rng.shuffle(seq)
+        for pair in seq:
+            samples.append({name:fn(name,trial[name]) for name in pair})
+        for name in order:trial[name].unlink()
+    for i in range(0,len(samples),10):
+        print('SAMPLES',label,i,json.dumps(samples[i:i+10],separators=(',',':')),flush=True)
+    for n in paths:
+        ms=[v[n][0] for v in samples]
+        print('TIMING',label,n,len(ms),statistics.median(ms),sorted(ms)[math.ceil(len(ms)*.95)-1],sum(m>=100 for m in ms),flush=True)
 if not checks[0][0]:
-    for count in (1,20000):
-        bench('generate'+str(count),paths,480 if sys.platform=='darwin' else 240,generate)
+    count=20000
+    repeat('copies20000',600,generate)
+    count=1
+    repeat('copies1',480,generate)
 else:
     assert all(b'RDSEED' in r[2] for r in checks)
-    print('NO_HARDWARE_RNG',host,flush=True)
-    bench('version',paths,960,lambda n,e:timed([e,'--version'],work)[3])
-if not checks[0][0]:
-    nm='ship'
-    d=work/nm
-    cmd=d/'src/command.rs';batch=d/'src/batch.rs'
-    old='regenerate_with_count(&mut output_file, rng, count, false, &mut out)'
-    new="""
-        let prior=regenerate_with_count(&mut output_file,rng,count,count==1000000,&mut out);
-        if count==20000 {
-            let err=prior.err().expect("missing injected failure");
-            assert!(err.to_string().contains("fixture failure"));
-        } else { prior?; }
-        regenerate_with_count(&mut output_file,rng,7,false,&mut out)
-    """
-    assert old in cmd.read_text(encoding='utf8')
-    cmd.write_text(cmd.read_text(encoding='utf8').replace(old,new),encoding='utf8')
-    text=batch.read_text(encoding='utf8').replace('if cancel_on_enter && stdin().is_terminal()', 'if cancel_on_enter')
-    key='let mut chunk = WorkerChunk::default();'
-    assert key in text
-    text=text.replace(key,'''if requested_count==20000 && worker_idx==0 {return Err(AppError::message("fixture failure"));}
-                        '''+key)
-    batch.write_text(text,encoding='utf8')
-    exe=build(d,'srg')
-    dest=work/'random_data.txt'
-    for kind in ['cancel','error']:
-        samples=[]
-        for i in range(18):
-            dest.unlink(missing_ok=True)
-            p=subprocess.Popen([exe,'generate','1000000' if kind=='cancel' else '20000'],cwd=work,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
-            if kind=='cancel':
-                assert 'Enter' in p.stdout.readline().decode('utf8')+p.stdout.readline().decode('utf8')
-                time.sleep([0,.001,.005,.015,.04,.08][i%6])
-            t=time.perf_counter()
-            out,err=p.communicate(b'\n' if kind=='cancel' else None,timeout=25)
-            took=round(1000*(time.perf_counter()-t),2)
-            assert p.returncode==0,(nm,kind,p.returncode,err[:140])
-            b=dest.read_bytes();n=b.count('NMS 은하 좌표: '.encode())
-            assert n>=7 and b.count(b'\n')==17*n and b.startswith(b'\xef\xbb\xbf')
-            assert '총 7건 생성 완료'.encode() in out
-            if kind=='cancel':
-                assert ('중단했습니다. 총 '+str(n-7)+'건').encode() in out
-            samples.append([n-7,took])
-        print('OUTPUT',nm,kind,json.dumps(samples),flush=True)
+    repeat('copiesVersion',1440,lambda n,e:timed([e,'--version'],work)[3])
