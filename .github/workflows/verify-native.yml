@@ -1,4 +1,4 @@
-name: Browser and ARM boundary verification
+name: Intel independent repeat with identical binary control
 on:
   push:
     branches: ['verify/native-20261212-kr']
@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-26]
+        os: [macos-26-intel]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
@@ -18,17 +18,11 @@ jobs:
         with:
           persist-credentials: false
       - name: Install pinned Rust
-        if: runner.os == 'macOS'
         run: rustup toolchain install 1.100.1 --profile minimal --no-self-update
-      - name: Compare Edge and Safari with local data
+      - name: Compare local builds and verify outputs
         env:
           PYTHONUTF8: "1"
           RUSTUP_TOOLCHAIN: 1.100.1
         shell: bash
         run: |
-          if [[ "$RUNNER_OS" == "Windows" ]]; then python verify/browser.py; else python3 verify/browser.py; fi
-      - name: Exercise deterministic boundary data on ARM
-        if: always() && runner.os == 'macOS'
-        env:
-          RUSTUP_TOOLCHAIN: 1.100.1
-        run: python3 verify/boundary.py
+          if [[ "$RUNNER_OS" == "Windows" ]]; then python verify/intel.py; else python3 verify/intel.py; fi
