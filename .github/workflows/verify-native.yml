@@ -1,4 +1,4 @@
-name: Batch cancellation worker error and restart checks
+name: SRG compact index and platform worker checks
 on:
   push:
     branches: ['verify/native-20261212-kr']
@@ -10,19 +10,31 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-26-intel]
+        os: [windows-latest, macos-26, macos-26-intel, ubuntu-24.04]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: c4d2a53eb1d522d343f0abbe2dba0743e33cb376
+          path: baseline
+      - name: Install Linux native dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install --no-install-recommends -y libcurl4-openssl-dev
       - name: Install pinned Rust
-        run: rustup toolchain install 1.100.1 --profile minimal --no-self-update
+        run: rustup toolchain install 1.100.1 --profile minimal --component clippy,rustfmt --no-self-update
       - name: Compare local builds and verify outputs
         env:
           PYTHONUTF8: "1"
           RUSTUP_TOOLCHAIN: 1.100.1
         shell: bash
         run: |
-          if [[ "$RUNNER_OS" == "Windows" ]]; then python verify/stop.py; else python3 verify/stop.py; fi
+          rustc -Vv
+          cargo fmt --all -- --check
+          cargo clippy --all-targets --frozen -- -D warnings
+          cargo test --frozen
+          if [[ "$RUNNER_OS" == "Windows" ]]; then python verify/compare.py; else python3 verify/compare.py; fi

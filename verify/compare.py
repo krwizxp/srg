@@ -10,6 +10,7 @@ host=next(s.split()[1] for s in subprocess.check_output(['rustc','-vV'],text=Tru
 print('PLATFORM',host,platform.platform(),os.cpu_count(),flush=True)
 def sha(x):return hashlib.sha256(x).hexdigest()
 def prepare(nm,patches):
+    root=assets.parent/("baseline" if nm=="main" else ".")
     d=work/nm
     d.mkdir()
     for f in ['Cargo.toml','Cargo.lock','clippy.toml']:
@@ -73,19 +74,15 @@ def bench(label,paths,rounds,fn):
         print('TIMING',label,n,len(ms),statistics.median(ms),sorted(ms)[math.ceil(len(ms)*.95)-1],sum(m>=100 for m in ms),flush=True)
 import base64,re
 paths={}
-for nm,patch in [('main',[]),('S3',['S3']),('S13',['S3','S1'])]:
-    d=prepare(nm,patch)
-    shutil.copytree(root/'data',d/'data')
-    if nm=='S13':
-        compact=base64.b64decode(re.search(r'fromBase64\("([^"]+)"',(root/'korea_boundary.js').read_text(encoding='utf8'))[1])
-        assert sha(compact)=='9ed9a6af4fbfd5e93d299fd72f9c5baee7f9fb993eb763e337d48f0ebd8201d4'
-        (d/'data/korea-boundary-v4/compact.bin').write_bytes(compact)
+for nm in ['main','ship']:
+    d=prepare(nm,[])
+    shutil.copytree((root/'baseline' if nm=='main' else root)/'data',d/'data')
     exe=build(d,'srg')
     paths[nm]=exe
     package(d,exe)
     if nm!='S3':
         test=(assets/'index.rs').read_text(encoding='utf8')
-        if nm=='S13':test=test.replace('b.sampler_tiles.iter()','b.sampler_tiles.0.iter()')
+        if nm=='ship':test=test.replace('b.sampler_tiles.iter()','b.sampler_tiles.0.iter()')
         with (d/'src/korea_boundary.rs').open('a',encoding='utf8') as f:f.write('\n'+test)
         subprocess.run(['cargo','test','--release','--frozen','--bin','srg','index_dump'],cwd=d,check=True)
         digest=sha((d/'index.dump').read_bytes())
@@ -106,8 +103,50 @@ checks=[timed([e,'generate','1'],e.parents[3]) for e in paths.values()]
 assert len({r[0] for r in checks})==1
 if not checks[0][0]:
     for count in (1,20000):
-        bench('generate'+str(count),paths,180,generate)
+        bench('generate'+str(count),paths,240,generate)
 else:
     assert all(b'RDSEED' in r[2] for r in checks)
     print('NO_HARDWARE_RNG',host,flush=True)
     bench('version',paths,60,lambda n,e:timed([e,'--version'],work)[3])
+if not checks[0][0]:
+    nm='ship'
+    d=work/nm
+    cmd=d/'src/command.rs';batch=d/'src/batch.rs'
+    old='regenerate_with_count(&mut output_file, rng, count, false, &mut out)'
+    new="""
+        let prior=regenerate_with_count(&mut output_file,rng,count,count==1000000,&mut out);
+        if count==20000 {
+            let err=prior.err().expect("missing injected failure");
+            assert!(err.to_string().contains("fixture failure"));
+        } else { prior?; }
+        regenerate_with_count(&mut output_file,rng,7,false,&mut out)
+    """
+    assert old in cmd.read_text(encoding='utf8')
+    cmd.write_text(cmd.read_text(encoding='utf8').replace(old,new),encoding='utf8')
+    text=batch.read_text(encoding='utf8').replace('if cancel_on_enter && stdin().is_terminal()', 'if cancel_on_enter')
+    key='let mut chunk = WorkerChunk::default();'
+    assert key in text
+    text=text.replace(key,'''if requested_count==20000 && worker_idx==0 {return Err(AppError::message("fixture failure"));}
+                        '''+key)
+    batch.write_text(text,encoding='utf8')
+    exe=build(d,'srg')
+    dest=work/'random_data.txt'
+    for kind in ['cancel','error']:
+        samples=[]
+        for i in range(18):
+            dest.unlink(missing_ok=True)
+            p=subprocess.Popen([exe,'generate','1000000' if kind=='cancel' else '20000'],cwd=work,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+            if kind=='cancel':
+                assert 'Enter' in p.stdout.readline().decode('utf8')+p.stdout.readline().decode('utf8')
+                time.sleep([0,.001,.005,.015,.04,.08][i%6])
+            t=time.perf_counter()
+            out,err=p.communicate(b'\n' if kind=='cancel' else None,timeout=25)
+            took=round(1000*(time.perf_counter()-t),2)
+            assert p.returncode==0,(nm,kind,p.returncode,err[:140])
+            b=dest.read_bytes();n=b.count('NMS 은하 좌표: '.encode())
+            assert n>=7 and b.count(b'\n')==17*n and b.startswith(b'\xef\xbb\xbf')
+            assert '총 7건 생성 완료'.encode() in out
+            if kind=='cancel':
+                assert ('중단했습니다. 총 '+str(n-7)+'건').encode() in out
+            samples.append([n-7,took])
+        print('OUTPUT',nm,kind,json.dumps(samples),flush=True)
