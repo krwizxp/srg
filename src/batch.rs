@@ -80,6 +80,8 @@ pub(super) fn regenerate_with_count(
         writer: output_file.writer(),
     });
     let coordinator = thread::current();
+    #[cfg(not(target_os = "macos"))]
+    let remaining = AtomicUsize::new(threads);
     let (worker_outcome, user_cancelled) =
         scope(|scope_ctx| -> Result<(Option<WorkerFailure>, bool)> {
             let mut handles = Vec::new();
@@ -91,7 +93,15 @@ pub(super) fn regenerate_with_count(
                 let loop_cnt = base_cnt.strict_add(usize::from(worker_idx < rem));
                 let (writer, stop, done, wake) =
                     (&writer_lock, &cancelled, &processed, &coordinator);
+                #[cfg(not(target_os = "macos"))]
+                let active = &remaining;
                 match thread::Builder::new().spawn_scoped(scope_ctx, move || {
+                    #[cfg(not(target_os = "macos"))]
+                    let _unpark = DropGuard::new(wake, |coordinator_thread| {
+                        active.fetch_sub(1, Ordering::Release);
+                        coordinator_thread.unpark();
+                    });
+                    #[cfg(target_os = "macos")]
                     let _unpark = DropGuard::new(wake, thread::Thread::unpark);
                     (|| {
                         let mut chunk = WorkerChunk::default();
@@ -146,7 +156,10 @@ pub(super) fn regenerate_with_count(
             }
             let (mut last_progress, mut user_cancelled) = (start_time, false);
             while !cancelled.load(Ordering::Relaxed)
-                && handles.iter().any(|handle| !handle.is_finished())
+                && cfg_select! {
+                    target_os = "macos" => { handles.iter().any(|handle| !handle.is_finished()) }
+                    _ => { remaining.load(Ordering::Acquire) != 0 }
+                }
             {
                 if let Some(input) = stop_input.as_mut() {
                     match input.poll() {
