@@ -37,7 +37,6 @@ const CACHE_BYTES: usize = 896 * 1024;
 const CACHE_PAGES: usize = 4096;
 static DATA: &[u8] = include_bytes!("../data/korea-boundary-v4/compact.bin");
 const HEADER_SIZE: usize = 128;
-
 const KOREA_TILE_COUNT: usize = 79113;
 static PARTS: [&[u8]; 96] = boundary_parts!([0, 1, 2, 3, 4, 5, 6, 7, 8]; [0, 1, 2, 3, 4, 5]);
 const TILE_INSIDE: u16 = u16::MAX;
