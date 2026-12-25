@@ -1,6 +1,6 @@
 use super::super::{ParsedServer, UrlScheme};
 use super::{FreshTimeHeaders, TimeSample, error};
-use crate::diagnostic::{AppError, Result, or_abort};
+use crate::diagnostic::{AppError, Result};
 use alloc::{borrow::Cow, string::String};
 use core::{
     ffi::{CStr, c_char, c_long, c_uint, c_void},
@@ -157,16 +157,17 @@ impl Client {
                 let scheme_ptr = NonNull::new(scheme)
                     .ok_or_else(|| error(context, "curl 최종 scheme이 비어 있습니다."))?;
                 // SAFETY: libcurl returns a NUL-terminated scheme string owned by the easy handle.
-                let bytes = unsafe { CStr::from_ptr(scheme_ptr.as_ptr()) }.to_bytes();
-                bytes
+                let actual_scheme = unsafe { CStr::from_ptr(scheme_ptr.as_ptr()) };
+                actual_scheme
+                    .to_bytes()
                     .eq_ignore_ascii_case(protocol.to_bytes())
                     .ok_or_else(|| {
                         error(
                             context,
                             &format!(
                                 "curl 최종 scheme이 {}가 아닙니다: {}",
-                                protocol.to_string_lossy(),
-                                String::from_utf8_lossy(bytes)
+                                protocol.display(),
+                                actual_scheme.display()
                             ),
                         )
                     })
@@ -183,7 +184,7 @@ impl Client {
             {
                 format!(
                     "curl_easy_perform 실패: {} ({perform_code})",
-                    cstr.to_string_lossy()
+                    cstr.display()
                 )
             } else {
                 curl_error("curl_easy_perform", perform_code)
@@ -203,19 +204,21 @@ impl Client {
 }
 #[cold]
 #[inline(never)]
+#[optimize(size)]
 fn curl_error(context: &str, code: CurlCode) -> String {
     // SAFETY: curl_easy_strerror returns either null or a static NUL-terminated message for code.
     let raw_ptr = unsafe { curl_easy_strerror(code) };
     let message = if raw_ptr.is_null() {
-        Cow::Borrowed("unknown curl error")
+        c"unknown curl error"
     } else {
         // SAFETY: libcurl guarantees a valid NUL-terminated string for non-null strerror results.
-        unsafe { CStr::from_ptr(raw_ptr) }.to_string_lossy()
+        unsafe { CStr::from_ptr(raw_ptr) }
     };
-    format!("{context} 실패: {message} ({code})")
+    format!("{context} 실패: {} ({code})", message.display())
 }
 #[cold]
 #[inline(never)]
+#[optimize(size)]
 fn setopt_error(context: &str, code: CurlCode) -> AppError {
     error(context, &curl_error("curl_easy_setopt", code))
 }
@@ -228,7 +231,7 @@ unsafe extern "C" fn write_callback(
     let (Some(len), Some(payload_head), Some(target_ptr)) = (
         size.checked_mul(nmemb).filter(|&len| len != 0),
         NonNull::new(ptr.cast::<u8>()),
-        NonNull::new(userdata.cast::<WriteTarget>()),
+        NonNull::new(userdata).and_then(NonNull::try_cast_aligned::<WriteTarget>),
     ) else {
         return 0;
     };
@@ -271,19 +274,18 @@ unsafe extern "C" fn write_callback(
         }
         return len;
     }
-    let (Some(block), Some(colon)) = (
+    let (Some(block), Some((name, value))) = (
         capture.current_block.as_mut(),
-        line.iter().position(|&byte| byte == b':'),
+        line.split_once(|&byte| byte == b':'),
     ) else {
         return len;
     };
-    let (name, tail) = line.split_at(colon);
     let is_age = match name.len() {
         3 if name.eq_ignore_ascii_case(b"age") => true,
         4 if name.eq_ignore_ascii_case(b"date") => false,
         _ => return len,
     };
-    let header_raw = match str::from_utf8(or_abort(tail.get(1..))).map(str::trim_ascii) {
+    let header_raw = match str::from_utf8(value).map(str::trim_ascii) {
         Ok(raw) => raw,
         Err(source) => {
             capture.error = Some(Cow::Owned(format!(

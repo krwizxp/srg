@@ -293,6 +293,7 @@ impl Client {
     }
     #[cold]
     #[inline(never)]
+    #[optimize(size)]
     fn last_error(operation: &str, context: &str) -> AppError {
         // SAFETY: GetLastError has no preconditions.
         Self::windows_error(operation, unsafe { GetLastError() }, context)
@@ -317,6 +318,7 @@ impl Client {
     }
     #[cold]
     #[inline(never)]
+    #[optimize(size)]
     fn windows_error(operation: &str, code: u32, context: &str) -> AppError {
         error(context, &format!("{operation} 실패: Windows error {code}"))
     }

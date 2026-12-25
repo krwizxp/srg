@@ -36,6 +36,7 @@ impl FreshTimeHeaders {
             Err("Age 헤더 값이 숫자가 아닙니다.")
         });
     }
+    #[optimize(size)]
     fn capture_date(&mut self, raw: &str, received_at: Instant) {
         self.date_result = Some(if self.date_result.is_some() {
             Err(AppError::message("Date 헤더가 여러 개입니다."))
@@ -64,12 +65,14 @@ impl FreshTimeHeaders {
 }
 #[cold]
 #[inline(never)]
+#[optimize(size)]
 fn error(context: &str, detail: &str) -> AppError {
     AppError::message(format!("native HTTP 요청 실패: {context}: {detail}"))
 }
 #[cfg(target_os = "windows")]
 #[cold]
 #[inline(never)]
+#[optimize(size)]
 fn error_with_source<E>(context: &str, detail: &str, source: E) -> AppError
 where
     E: Error + Send + Sync + 'static,

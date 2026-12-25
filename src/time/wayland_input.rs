@@ -168,7 +168,7 @@ impl Library {
         // SAFETY: name is NUL-terminated and remains valid for the call.
         NonNull::new(unsafe { dlopen(name.as_ptr(), 2) })
             .map(Self)
-            .ok_or_else(|| format!("{label} 로드 실패: {}", dl_error_message()).into())
+            .ok_or_else(|| dl_error_message(Some(label)))
     }
     #[inline(never)]
     fn load_symbols(&self, names: &[&CStr], out: &mut [*mut c_void]) -> InputResult<()> {
@@ -179,7 +179,7 @@ impl Library {
             }
             // SAFETY: self.0 is live and name is NUL-terminated.
             let sym = NonNull::new(unsafe { dlsym(self.0.as_ptr(), name.as_ptr()) })
-                .ok_or_else(dl_error_message)?;
+                .ok_or_else(|| dl_error_message(None))?;
             *slot = sym.as_ptr();
         }
         Ok(())
@@ -618,11 +618,21 @@ unsafe fn cstr_or_default(raw_error: *const c_char, fallback: &'static str) -> I
         .into_owned()
         .into()
 }
-fn dl_error_message() -> InputError {
+fn dl_error_message(load_label: Option<&str>) -> InputError {
+    const UNKNOWN_DL_ERROR: &str = "알 수 없는 dynamic loader 오류";
     // SAFETY: dlerror returns a thread-local C string or null.
     let raw_error = unsafe { dlerror() };
+    if let Some(label) = load_label {
+        return if raw_error.is_null() {
+            format!("{label} 로드 실패: {UNKNOWN_DL_ERROR}").into()
+        } else {
+            // SAFETY: raw_error is non-null and NUL-terminated until the next dynamic loader call.
+            let detail = unsafe { CStr::from_ptr(raw_error) };
+            format!("{label} 로드 실패: {}", detail.display()).into()
+        };
+    }
     // SAFETY: raw_error is either null or a valid NUL-terminated thread-local C string.
-    unsafe { cstr_or_default(raw_error, "알 수 없는 dynamic loader 오류") }
+    unsafe { cstr_or_default(raw_error, UNKNOWN_DL_ERROR) }
 }
 const fn make_poll_fd(fd: c_int) -> PollFd {
     PollFd {
@@ -685,6 +695,7 @@ where
 }
 #[cold]
 #[inline(never)]
+#[optimize(size)]
 fn warn_wayland(err: &mut dyn io::Write, prefix: &str, source: &str) {
     write_line_best_effort(
         err,

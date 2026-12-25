@@ -52,6 +52,7 @@ pub(super) struct MenuApp {
     pub rng: HardwareRng,
 }
 impl MenuApp {
+    #[optimize(size)]
     fn execute_command(
         &mut self,
         command: u8,

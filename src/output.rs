@@ -197,7 +197,7 @@ impl OutputFormatter<'_, '_, '_> {
                 let [b0, b1] = ch.to_le_bytes();
                 *chunk = [
                     0xE0_u8 | (b1 >> 4_u8),
-                    0x80_u8 | ((b1 & 0x0F_u8) << 2_u8) | (b0 >> 6_u8),
+                    0x80_u8 | (b1 & 0x0F_u8).funnel_shl(b0, 2),
                     0x80_u8 | (b0 & 0x3F_u8),
                 ];
             }
