@@ -65,6 +65,7 @@ const HELP_TEXT: &str = concat!(
 );
 static IS_TERMINAL: LazyLock<bool> = LazyLock::new(|| TerminalDetect::is_terminal(&io::stdout()));
 const UTF8_BOM: &[u8; 3] = b"\xEF\xBB\xBF";
+#[optimize(size)]
 fn main() -> Result<()> {
     let mut args = env::args_os().skip(1);
     if let Some(first) = args.next() {

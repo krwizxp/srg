@@ -56,6 +56,7 @@ impl HardwareRng {
     }
     #[cold]
     #[inline(never)]
+    #[optimize(size)]
     fn rdseed_random_slow(&self) -> Result<u64> {
         let mut value = 0_u64;
         if let Some(fallback) = self.try_rdrand_fallback() {

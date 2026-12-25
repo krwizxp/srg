@@ -204,6 +204,7 @@ impl Client {
 }
 #[cold]
 #[inline(never)]
+#[optimize(size)]
 fn curl_error(context: &str, code: CurlCode) -> String {
     // SAFETY: curl_easy_strerror returns either null or a static NUL-terminated message for code.
     let raw_ptr = unsafe { curl_easy_strerror(code) };
@@ -217,6 +218,7 @@ fn curl_error(context: &str, code: CurlCode) -> String {
 }
 #[cold]
 #[inline(never)]
+#[optimize(size)]
 fn setopt_error(context: &str, code: CurlCode) -> AppError {
     error(context, &curl_error("curl_easy_setopt", code))
 }
@@ -229,7 +231,7 @@ unsafe extern "C" fn write_callback(
     let (Some(len), Some(payload_head), Some(target_ptr)) = (
         size.checked_mul(nmemb).filter(|&len| len != 0),
         NonNull::new(ptr.cast::<u8>()),
-        NonNull::new(userdata.cast::<WriteTarget>()),
+        NonNull::new(userdata).and_then(NonNull::try_cast_aligned::<WriteTarget>),
     ) else {
         return 0;
     };

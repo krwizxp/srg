@@ -152,6 +152,7 @@ impl Huffman {
     }
     #[cold]
     #[inline(never)]
+    #[optimize(size)]
     fn slow_symbol(&self, bits: &mut Bits<'_>) -> Result<u16> {
         bits.refill(15);
         let (mut buf, avail) = (bits.bit_buffer, bits.bit_count);

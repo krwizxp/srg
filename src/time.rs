@@ -620,6 +620,7 @@ impl AppState {
         }
         Ok((Activity::Predicting(st), None))
     }
+    #[optimize(size)]
     fn run_loop(
         &mut self,
         stop_after: Option<Duration>,
@@ -897,6 +898,7 @@ impl ServerTime {
     }
 }
 impl ServerTimeSession {
+    #[optimize(size)]
     pub(super) fn run_loop(self, out: &mut dyn io::Write, err: &mut dyn io::Write) -> Result<()> {
         let (now, host) = (Instant::now(), self.host);
         let scheme = host.scheme;

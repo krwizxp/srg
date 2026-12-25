@@ -14,6 +14,7 @@ struct ControlEscapingWriter<'formatter, 'output>(&'formatter mut fmt::Formatter
 impl AppError {
     #[cold]
     #[inline(never)]
+    #[optimize(size)]
     pub(super) fn context(
         context: impl Into<Cow<'static, str>>,
         source: impl Error + Send + Sync + 'static,
@@ -25,6 +26,7 @@ impl AppError {
     }
     #[cold]
     #[inline(never)]
+    #[optimize(size)]
     pub(super) fn message(message: impl Into<Cow<'static, str>>) -> Self {
         Self {
             message: message.into(),
@@ -33,6 +35,7 @@ impl AppError {
     }
     #[cold]
     #[inline(never)]
+    #[optimize(size)]
     pub(super) fn prefixed_ref(prefix: &'static str, source: &Self) -> Self {
         Self::message(if prefix.is_empty() {
             format!("{source}")

@@ -228,6 +228,7 @@ impl BoundaryCache {
 impl BoundaryIndex {
     #[cold]
     #[inline(never)]
+    #[optimize(size)]
     fn build_and_eval_tile(
         &self,
         tile: &MixedTile,
@@ -563,6 +564,7 @@ impl BoundaryIndex {
     }
     #[cold]
     #[inline(never)]
+    #[optimize(size)]
     fn validate_part(&self, part: &Part, bytes: &[u8]) -> Result<()> {
         (bytes.len() == part.bytes
             && bytes.starts_with(b"SRGKP004")
@@ -798,6 +800,7 @@ impl TryFrom<(&[u8], usize)> for BoundaryIndex {
 impl ExactOrient2d {
     #[cold]
     #[inline(never)]
+    #[optimize(size)]
     fn det(self) -> Result<f64> {
         let [dx, dy, px, py, left, right] = self.0;
         let (mut exp, mut len) = ([0.0_f64; 4], 0_usize);
