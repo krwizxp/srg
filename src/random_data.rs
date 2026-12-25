@@ -98,17 +98,14 @@ impl RandomDataBuildState<'_> {
             let lottos = after_planet.div_euclid(EURO_LUCKY_COMB);
             unrank_combination_into(
                 low_u32_from_u64(after_planet.rem_euclid(EURO_LUCKY_COMB)),
-                12,
                 &mut self.data.euro_millions_lucky_stars,
             );
             unrank_combination_into(
                 low_u32_from_u64(lottos.rem_euclid(LOTTO_COMB)),
-                45,
                 &mut self.data.lotto_numbers,
             );
             unrank_combination_into(
                 low_u32_from_u64(lottos.div_euclid(LOTTO_COMB)),
-                37,
                 &mut self.data.lotto7_numbers,
             );
         }
@@ -120,7 +117,6 @@ impl RandomDataBuildState<'_> {
             self.data.numeric_password = low_u32_from_u64(pin_euro.rem_euclid(1_000_000));
             unrank_combination_into(
                 low_u32_from_u64(pin_euro.div_euclid(1_000_000)),
-                50,
                 &mut self.data.euro_millions_main_numbers,
             );
         }
@@ -239,21 +235,16 @@ const fn mix_bounded<const MODULUS: u64>(value: u64, salt: u64) -> Option<u64> {
     }
 }
 #[inline]
-fn unrank_combination_into(mut rank: u32, max_n: u8, out: &mut [u8]) {
+fn unrank_combination_into(mut rank: u32, out: &mut [u8]) {
     let Some((first_slot, tail)) = out.split_first_mut() else {
         return;
     };
     let rows = or_abort(BINOMIAL_VALUES.get(..tail.len()));
-    let mut upper = usize::from(max_n);
-    for (tail_idx, (slot, values)) in tail.iter_mut().zip(rows).enumerate().rev() {
-        let lower = tail_idx.strict_add(1);
-        let row = or_abort(values.get(lower..upper));
-        let offset = row.partition_point(|&comb| comb <= rank).strict_sub(1);
-        rank = rank.strict_sub(*or_abort(row.get(offset)));
-        let value = lower.strict_add(offset);
-        let [low, ..] = value.to_le_bytes();
-        *slot = low.strict_add(1);
-        upper = value;
+    for (slot, values) in tail.iter_mut().zip(rows).rev() {
+        let count = values.partition_point(|&comb| comb <= rank);
+        rank = rank.strict_sub(*or_abort(values.get(count.strict_sub(1))));
+        let [low, ..] = count.to_le_bytes();
+        *slot = low;
     }
     *first_slot = low_u8_from_u32(rank.strict_add(1));
 }

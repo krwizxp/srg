@@ -18,6 +18,24 @@ static BINARY_NIBBLES: [[u8; 4]; 16] = [
     *b"0000", *b"0001", *b"0010", *b"0011", *b"0100", *b"0101", *b"0110", *b"0111", *b"1000",
     *b"1001", *b"1010", *b"1011", *b"1100", *b"1101", *b"1110", *b"1111",
 ];
+static DECIMAL_BYTES: [([u8; 3], u8); 256] = {
+    let mut digits = [([0; 3], 0); 256];
+    let (mut entries, mut n) = (digits.as_mut_slice(), 0_u8);
+    while let Some((entry, rest)) = entries.split_first_mut() {
+        let ones = digit_byte(n.rem_euclid(10));
+        let tens = digit_byte(n.div_euclid(10).rem_euclid(10));
+        *entry = if n >= 100 {
+            ([digit_byte(n.div_euclid(100)), tens, ones], 3)
+        } else if n >= 10 {
+            ([tens, ones, 0], 2)
+        } else {
+            ([ones, 0, 0], 1)
+        };
+        n = n.wrapping_add(1);
+        entries = rest;
+    }
+    digits
+};
 static HEX_DIGITS: &[u8; 16] = b"0123456789ABCDEF";
 static NMS_GLYPHS: [[u8; 4]; 16] = [
     [0xF0, 0x9F, 0x8C, 0x85],
@@ -289,14 +307,8 @@ fn buf_write_u8_array_spaced<const N: usize>(cur: &mut ByteCursor<'_>, nums: &[u
     }
 }
 fn buf_write_u8_dec(cur: &mut ByteCursor<'_>, num: u8) {
-    if num >= 100 {
-        let [tens, ones] = two_digits(num.rem_euclid(100));
-        *cur.take_array::<3>() = [digit_byte(num.div_euclid(100)), tens, ones];
-    } else if num >= 10 {
-        *cur.take_array::<2>() = two_digits(num);
-    } else {
-        cur.write_byte(digit_byte(num));
-    }
+    let &(digits, len) = or_abort(DECIMAL_BYTES.get(usize::from(num)));
+    cur.write_array_advance(digits, usize::from(len));
 }
 pub(super) fn format_data_into_buffer(
     data: &RandomDataSet,
