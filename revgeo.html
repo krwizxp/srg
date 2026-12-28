@@ -2689,7 +2689,7 @@
 			CACHE_DB_NAME: "srg-revgeo-cache",
 			CACHE_DB_VERSION: 4,
 			CACHE_STORE: "nominatim-reverse",
-			CACHE_PARSER_VERSION: 3,
+			CACHE_PARSER_VERSION: 4,
 			CACHE_MAX: 10_000,
 			CACHE_TTL_MS: 30 * 24 * 60 * 60 * 1000,
 			RESPONSE_MAX_BYTES: 1024 * 1024,
@@ -2752,7 +2752,6 @@
 				|| (lowerCountry = countryLabel.toLowerCase()).includes("korea") || (lowerAdmin = adminCountry.toLowerCase()).includes("korea");
 			const result = (korean ? parseKoreanAdmin : parseGlobalAdmin)(fields, p0, p1, fields.name || p0, fields.cityDistrict || fields.district || fields.suburb);
 			if (!korean) {
-				lowerAdmin ??= adminCountry.toLowerCase();
 				for (const key of ["sido", "sigungu", "eupmyeon"]) {
 					const value = result[key].toLowerCase();
 					if (value && (value === lowerCountry || value === lowerAdmin)) result[key] = "";
@@ -2765,13 +2764,13 @@
 			const addr = parsed?.addr;
 			return Boolean(addr && typeof parsed === "object" && typeof addr === "object"
 				&& ["sido", "sigungu", "eupmyeon", "tag", "fullAddr"].every(k => boundedText(addr[k]))
-				&& ["kind", "countryCode", "countryName"].every(k => parsed[k] === undefined || boundedText(parsed[k])));
+				&& boundedText(parsed.countryCode) && boundedText(parsed.countryName));
 		}
 		let countryNames = null;
 		function parseGeocode(data) {
 			const gc = Array.isArray(data?.features) ? data.features[0]?.properties?.geocoding : null;
-			if (!gc) return { addr: { sido: "", sigungu: "", eupmyeon: "", tag: "", fullAddr: "" } };
-			const label = text(gc.label), country = text(gc.country_code).toLowerCase();
+			if (!gc) return { addr: { sido: "", sigungu: "", eupmyeon: "", tag: "", fullAddr: "" }, countryCode: "", countryName: "" };
+			const label = text(gc.label), country = text(gc.country_code).trim().toLowerCase();
 			const countryCode = /^[a-z]{2}$/.test(country) ? country : "";
 			const admin = typeof gc.admin === "object" ? gc.admin : null;
 			const fields = { cityDistrict: text(gc.city_district) };
@@ -2793,17 +2792,16 @@
 				pos = comma + 1;
 				partIdx++;
 			}
-			const { sido, sigungu, eupmyeon } = getAdmin(fields, country, p0, p1);
+			const { sido, sigungu, eupmyeon } = getAdmin(fields, countryCode, p0, p1);
 			let tag = fields.name || firstPart || fields.street || fields.city;
 			if (fields.type) tag = tag ? `${tag}, ${fields.type}` : fields.type;
-			const kind = country === "kr" ? "KR" : country === "kp" ? "KP" : country ? "WORLD" : undefined;
 			if ([sigungu, eupmyeon, tag].some(v => v.length > CONFIG.TEXT_HARD_LIMIT)) throw new InputError(TEXT_LIMIT_MESSAGE);
-			return {
-				addr: { sido, sigungu, eupmyeon, tag, fullAddr: label },
-				kind,
-				countryCode: kind === "WORLD" ? countryCode : "",
-				countryName: kind === "WORLD" ? fields.country || (countryCode ? (countryNames ??= new Intl.DisplayNames("ko", { type: "region" })).of(countryCode.toUpperCase()) : "") : "",
-			};
+			let countryName = fields.country.trim();
+			if (!countryName && countryCode) {
+				countryNames ??= new Intl.DisplayNames("ko", { type: "region", fallback: "none" });
+				countryName = countryNames.of(countryCode.toUpperCase()) || "";
+			}
+			return { addr: { sido, sigungu, eupmyeon, tag, fullAddr: label }, countryCode, countryName };
 		}
 		const CACHE_KEY_PREFIX = `geocodejson:zoom=${CONFIG.REVERSE_ZOOM}:lang=ko:${CONFIG.CACHE_PARSER_VERSION}:`;
 		const mapPopover = byId("map-popover");
@@ -2902,13 +2900,11 @@
 		on(themeToggle, "click", () => {
 			setTheme(currentTheme() === "dark" ? "light" : "dark");
 		});
-		const seenCountryFilters = new Set(["", "에러"]);
+		const seenCountryFilters = new Set(["에러"]);
 		let koCollator, filterStatus = "all", filterTimer = null, pageFrame = null, pageKey = "";
-		function addCountryFilter(record) {
-			const { result } = record, kind = result.kind || record.set, value = record._kind;
-			if (seenCountryFilters.has(value)) return;
+		function addCountryFilter(value, label) {
 			seenCountryFilters.add(value);
-			const option = new Option(kindLabel(kind, result.countryName), value);
+			const option = new Option(label, value);
 			option.dataset.country = "true";
 			const collator = koCollator ??= new Intl.Collator("ko");
 			const before = Iterator.from(filterKind.options).find(c => c.dataset.country === "true" && collator.compare(option.text, c.text) < 0);
@@ -2917,12 +2913,13 @@
 		const rowTemplate = query("tr", byId("tmpl-row").content);
 		const RX_COMMA_WS = /\s*,\s*/g;
 		const norm = s => { const t = s ? s.trim().toLowerCase() : ""; return t.includes(",") ? t.replace(RX_COMMA_WS, ",") : t; };
-		const countryFilterValue = ({ result, set }) =>
-			result.kind === "WORLD" && (result.countryCode || result.countryName)
-				? "country:" + (result.countryCode || norm(result.countryName))
-				: (result.kind || set).toLowerCase();
+		function countryFilterValue({ error, countryCode, countryName }) {
+			if (error) return "에러";
+			if (!countryName) return "unknown";
+			return countryCode ? "country:" + countryCode : "name:" + norm(countryName);
+		}
 		function readFilters() {
-			const q = norm(filterQuery.value), kind = filterKind.value, fieldChecks = [];
+			const q = norm(filterQuery.value), countryKey = filterKind.value, fieldChecks = [];
 			let queryVal = null, queryIsOr = false;
 			if (q) {
 				queryIsOr = q.includes("|");
@@ -2935,7 +2932,7 @@
 				if (v) fieldChecks.push(i + 1, v);
 			}
 			const hasTextFields = fieldChecks.length > 0;
-			return filterStatus === "all" && !kind && !queryVal && !hasTextFields ? null : { status: filterStatus, kind, fieldChecks, hasTextFields, query: queryVal, queryIsOr };
+			return filterStatus === "all" && !countryKey && !queryVal && !hasTextFields ? null : { status: filterStatus, countryKey, fieldChecks, hasTextFields, query: queryVal, queryIsOr };
 		}
 		let filterState = readFilters();
 		function resetCountryFilter() {
@@ -2953,16 +2950,16 @@
 		function matchesFilter(r, f) {
 			if (!r.result) return false;
 			if (!f) return true;
-			if ((f.status !== "all" && r._status !== f.status) || (f.kind && r._kind !== f.kind)) return false;
+			if ((f.status !== "all" && r._status !== f.status) || (f.countryKey && r._countryKey !== f.countryKey)) return false;
 			if (!f.hasTextFields && !f.query) return true;
 			const res = r.result, addr = res.addr;
-			const fields = r._search ??= [r._kind, addr ? norm(addr.sido) : "", addr ? norm(addr.sigungu) : "", addr ? norm(addr.eupmyeon) : "", addr ? norm(addr.tag) : "", norm(res.error || addr?.fullAddr), null];
+			const fields = r._search ??= [res.countryCode || "", addr ? norm(addr.sido) : "", addr ? norm(addr.sigungu) : "", addr ? norm(addr.eupmyeon) : "", addr ? norm(addr.tag) : "", norm(res.error || addr?.fullAddr), null];
 			if (f.hasTextFields) {
 				for (let i = 0; i < f.fieldChecks.length; i += 2) if (!fields[f.fieldChecks[i]].includes(f.fieldChecks[i + 1])) return false;
 			}
 			const q = f.query;
 			if (!q) return true;
-			const hay = fields[6] ??= `${fields[5]}\u0000${fields[0]}\u0000${norm(res.countryName)}\u0000${fields[4]}\u0000${fields[3]}\u0000${fields[2]}\u0000${fields[1]}\u0000${r.latStr},${r.lonStr}`;
+			const hay = fields[6] ??= `${fields[5]}\u0000${fields[0]}\u0000${norm(displayCountry(res))}\u0000${fields[4]}\u0000${fields[3]}\u0000${fields[2]}\u0000${fields[1]}\u0000${r.latStr},${r.lonStr}`;
 			if (typeof q === "string") return hay.includes(q);
 			for (let i = 0; i < q.length; i++) if (hay.includes(q[i]) === f.queryIsOr) return f.queryIsOr;
 			return !f.queryIsOr;
@@ -3300,11 +3297,11 @@
 				while (kw !== -1 && kw + 3 <= to) {
 					let p = kw;
 					while (p > from && isWs(text[p - 1])) p--;
-					let set = null;
-					if (p >= from + 4 && text.charCodeAt(p - 1) === 0xad6d && text.startsWith("대한민국", p - 4)) set = "KR";
-					else if (p >= from + 2 && text.charCodeAt(p - 1) === 0xacc4 && text.charCodeAt(p - 2) === 0xc138)
-						set = "WORLD";
-					if (!set) { kw = text.indexOf("위경도", kw + 3); continue; }
+					const hasPrefix = (p >= from + 4 && text.endsWith("대한민국", p)) || (p >= from + 2 && text.endsWith("세계", p));
+					if (!hasPrefix) {
+						kw = text.indexOf("위경도", kw + 3);
+						continue;
+					}
 					coordTail.lastIndex = kw + 3;
 					const m = coordTail.exec(text);
 					if (!m || coordTail.lastIndex > to) {
@@ -3316,8 +3313,8 @@
 						else {
 							if (out.length >= limits.bulkLimit) throw makeInputError(limits.bulkLimitMessage);
 							out.push({
-								set, latStr: lat, lonStr: lon, cacheKey: fLat + "," + fLon,
-								result: null, _status: null, _kind: null, _search: null, _lat6: null, _lon6: null,
+								latStr: lat, lonStr: lon, cacheKey: fLat + "," + fLon,
+								result: null, _status: null, _countryKey: null, _search: null, _lat6: null, _lon6: null,
 							});
 						}
 						kw = text.indexOf("위경도", coordTail.lastIndex);
@@ -3786,7 +3783,7 @@
 					memNow = Date.now();
 				}
 				const record = records[i];
-				record.result = record._search = record._status = record._kind = null;
+				record.result = record._search = record._status = record._countryKey = null;
 				const parsed = getMemoryCache(record.cacheKey, memNow);
 				if (parsed === undefined) {
 					persistentCache.set(record.cacheKey, null);
@@ -3862,7 +3859,7 @@
 							i--;
 							continue;
 						}
-						parsed = { addr: null, error: errorMessage(err), kind: "에러" };
+						parsed = { addr: null, error: errorMessage(err) };
 					}
 					if (!isCurrent()) break;
 					commitResult(i, parsed, true);
@@ -3897,15 +3894,14 @@
 		const errorMessage = err => String(err?.message || err);
 		const resultStatus = ({ addr, error }) => error ? "failed"
 			: addr && (addr.fullAddr || addr.sido || addr.sigungu || addr.eupmyeon || addr.tag) ? "done" : "missing";
-		const KIND_LABELS = { KR: "대한민국", KP: "북한", 에러: "조회 실패" };
-		const kindLabel = (kind, countryName) => kind === "WORLD" ? countryName || "국가 미확인" : KIND_LABELS[kind] || kind;
 		const STATUS_LABELS = { done: "주소 확인", missing: "주소 없음", failed: "조회 실패" };
+		const displayCountry = ({ error, countryName }) => error ? STATUS_LABELS.failed : countryName || "국가 미확인";
 		const joinPair = (a, b) => a && b ? `${a} ${b}` : a || b || "";
-		const resultTitle = ({ addr, error }) => error ? "조회 실패" : joinPair(addr.sido, addr.sigungu) || addr.fullAddr || "주소 정보 없음";
+		const resultTitle = ({ addr, error }) => error ? STATUS_LABELS.failed : joinPair(addr.sido, addr.sigungu) || addr.fullAddr || "주소 정보 없음";
 		function createRow(record, index) {
 			const tr = rowTemplate.cloneNode(true), [c0, c1, c2, c3, c4] = tr.children;
 			const { result, _status: status } = record, addr = result.addr;
-			const kind = kindLabel(result.kind || record.set, result.countryName), selected = index === selectedIndex;
+			const country = displayCountry(result), selected = index === selectedIndex;
 			const coordText = `${record.latStr}, ${record.lonStr}`, title = resultTitle(result);
 			const subtitle = result.error || addr.eupmyeon || addr.tag || "상세 정보 보기";
 			tr.dataset.record = index;
@@ -3918,11 +3914,11 @@
 			subEl.textContent = subtitle;
 			if (result.error) subEl.classList.add("row-error");
 			button.ariaLabel = `${index + 1}. ${title} ${subtitle} - 위치 상세 보기`;
-			button.ariaDescription = `좌표 ${coordText}; 구분 ${kind}; ${STATUS_LABELS[status]}`;
+			button.ariaDescription = `좌표 ${coordText}; 구분 ${country}; ${STATUS_LABELS[status]}`;
 			c2.firstElementChild.textContent = record._lat6 ??= fmtCoord6(record.latStr);
 			c2.lastElementChild.textContent = record._lon6 ??= fmtCoord6(record.lonStr);
 			c2.title = coordText;
-			c3.firstElementChild.textContent = kind;
+			c3.firstElementChild.textContent = country;
 			const statusBadge = c4.firstElementChild;
 			statusBadge.dataset.error = !!result.error;
 			if (status !== "done") statusBadge.dataset.status = status;
@@ -3933,8 +3929,8 @@
 			const r = state.records[index];
 			r.result = parsed;
 			const status = r._status = resultStatus(parsed);
-			r._kind = countryFilterValue(r);
-			if (!seenCountryFilters.has(r._kind)) addCountryFilter(r);
+			r._countryKey = countryFilterValue(parsed);
+			if (!seenCountryFilters.has(r._countryKey)) addCountryFilter(r._countryKey, displayCountry(parsed));
 			state.processed++;
 			if (status === "failed") state.cntFail++;
 			else if (status === "missing") state.cntNoAddress++;
@@ -3970,11 +3966,11 @@
 					};
 					for (let pos = 0; pos < totalRows; pos++) {
 						const rowIndex = allDone ? pos : rows[pos], r = records[rowIndex], { result, latStr: lat, lonStr: lon } = r;
-						const rawKind = result.kind || r.set, exportKind = csvEsc(rawKind === "WORLD" ? kindLabel("WORLD", result.countryName) : rawKind);
+						const country = csvEsc(displayCountry(result));
 						const latC0 = lat.charCodeAt(0), latPrefix = latC0 === 43 || latC0 === 45 ? "'" : "";
 						const addr = result.addr, lat6 = r._lat6 ??= fmtCoord6(lat), lon6 = r._lon6 ??= fmtCoord6(lon);
 						const addrCols = addr ? `${csvEsc(addr.sido)},${csvEsc(addr.sigungu)},${csvEsc(addr.eupmyeon)},${csvEsc(addr.tag)}` : ",,,";
-						const line = `${exportKind},${rowIndex + 1},"${latPrefix}${lat}, ${lon}",${addrCols},${csvEsc(result.error || addr.fullAddr)},"${MAP_BUILDERS[0](lat, lon, lat6, lon6)}","${MAP_BUILDERS[1](lat, lon, lat6, lon6)}",${MAP_BUILDERS[2](lat, lon, lat6, lon6)},"${MAP_BUILDERS[3](lat, lon, lat6, lon6)}"`;
+						const line = `${country},${rowIndex + 1},"${latPrefix}${lat}, ${lon}",${addrCols},${csvEsc(result.error || addr.fullAddr)},"${MAP_BUILDERS[0](lat, lon, lat6, lon6)}","${MAP_BUILDERS[1](lat, lon, lat6, lon6)}",${MAP_BUILDERS[2](lat, lon, lat6, lon6)},"${MAP_BUILDERS[3](lat, lon, lat6, lon6)}"`;
 						chunkLines.push(line);
 						chunkChars += line.length + 1;
 						exported++;
