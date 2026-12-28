@@ -58,31 +58,26 @@ impl MenuApp {
         command: u8,
         out: &mut dyn Write,
         err: &mut dyn Write,
-    ) -> Result<bool> {
+    ) -> Result<()> {
         match command {
             b'5' => {
-                self.handle_server_time_command(out, err)?;
-                return Ok(true);
+                return self.handle_server_time_command(out, err);
             }
             b'6' => {
                 self.output_file.clear()?;
                 writeln!(out, "파일 '{FILE_NAME}'를 초기화했습니다.")?;
-                return Ok(true);
+                return Ok(());
             }
             b'7' => {
-                self.handle_manual_input_command(out, err)?;
-                return Ok(true);
+                return self.handle_manual_input_command(out, err);
             }
             _ => {}
-        }
-        if !matches!(command, b'1'..=b'4') {
-            return Ok(false);
         }
         cfg_select! {
             target_arch = "x86_64" => {
                 if self.rng.source() == HardwareRandomSource::None {
                     writeln!(out, "이 기능은 RDSEED/RDRAND를 지원하는 CPU에서만 사용할 수 있습니다.")?;
-                    return Ok(true);
+                    return Ok(());
                 }
                 match command {
                     b'1' => {
@@ -99,14 +94,14 @@ impl MenuApp {
                             Some(count),
                         )?;
                         write_ladder_results(
-                            self.input_buffer.split(',').map(str::trim),
-                            self.ladder_results_storage.split(',').map(str::trim),
+                            &self.input_buffer,
+                            &self.ladder_results_storage,
                             &self.rng,
                             out,
                         )?;
                     }
                     b'2' => self.handle_random_number_command(out, err)?,
-                    b'3' | b'4' => {
+                    _ => {
                         let count = if command == b'3' {
                             1
                         } else {
@@ -125,10 +120,9 @@ impl MenuApp {
                         };
                         regenerate_with_count(&mut self.output_file, &self.rng, count, command == b'4', out)?;
                     }
-                    _ => return Ok(false),
                 }
                 self.rng.write_rdseed_fallback_notice(err)?;
-                Ok(true)
+                Ok(())
             }
             _ => {
                 writeln!(
@@ -136,7 +130,7 @@ impl MenuApp {
                     "{}번 메뉴: 이 기능은 x86_64 전용이라 현재 플랫폼에서는 비활성화되어 있습니다.",
                     char::from(command),
                 )?;
-                Ok(true)
+                Ok(())
             }
         }
     }
@@ -328,24 +322,20 @@ impl MenuApp {
                 MENU_SELECTION_INPUT_MAX_BYTES,
             ) {
                 Ok(text) if let &[cmd @ b'1'..=b'7'] = text.as_bytes() => cmd,
-                Ok(_) => 0,
+                Ok(_) => return Ok(()),
                 Err(read_err) if read_err.kind() == io::ErrorKind::UnexpectedEof => return Ok(()),
                 Err(read_err) => return Err(read_err.into()),
             };
-            match self.execute_command(command, &mut out, &mut err) {
-                Ok(true) => {}
-                Ok(false) => return Ok(()),
-                Err(command_err) => {
-                    let root: &(dyn Error + 'static) = &command_err;
-                    if successors(Some(root), |error| (*error).source()).any(|error| {
-                        error
-                            .downcast_ref::<io::Error>()
-                            .is_some_and(|io_err| io_err.kind() == io::ErrorKind::UnexpectedEof)
-                    }) {
-                        return Ok(());
-                    }
-                    return Err(command_err);
+            if let Err(command_err) = self.execute_command(command, &mut out, &mut err) {
+                let root: &(dyn Error + 'static) = &command_err;
+                if successors(Some(root), |error| (*error).source()).any(|error| {
+                    error
+                        .downcast_ref::<io::Error>()
+                        .is_some_and(|io_err| io_err.kind() == io::ErrorKind::UnexpectedEof)
+                }) {
+                    return Ok(());
                 }
+                return Err(command_err);
             }
         }
     }

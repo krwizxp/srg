@@ -28,11 +28,9 @@ where
             Ok(value) => return Ok(value),
             Err(err) => {
                 let text = err.as_ref();
-                if !text.is_empty() {
-                    let target = err_out.as_mut().map_or(&mut *out, |writer| &mut **writer);
-                    target.write_all(text.as_bytes())?;
-                    target.write_all(b"\n")?;
-                }
+                let target = err_out.as_mut().map_or(&mut *out, |writer| &mut **writer);
+                target.write_all(text.as_bytes())?;
+                target.write_all(b"\n")?;
             }
         }
     }
@@ -87,10 +85,7 @@ pub(super) fn read_line_reuse_limited<'buffer>(
             if line_end.is_none() {
                 stdin_lock.skip_until(b'\n')?;
             }
-            return Err(IoError::new(
-                io::ErrorKind::InvalidInput,
-                format!("입력이 너무 깁니다. 최대 {max_bytes} bytes까지 입력할 수 있습니다."),
-            ));
+            return Err(input_too_long(max_bytes));
         }
         bytes.try_reserve(segment.len()).map_err(IoError::other)?;
         bytes.extend_from_slice(segment);
@@ -143,12 +138,15 @@ pub(super) fn validate_batch_count(count: usize) -> CoreResult<usize, Cow<'stati
         Ok(count)
     }
 }
+fn input_too_long(max_bytes: usize) -> IoError {
+    IoError::new(
+        io::ErrorKind::InvalidInput,
+        format!("입력이 너무 깁니다. 최대 {max_bytes} bytes까지 입력할 수 있습니다."),
+    )
+}
 pub(super) fn validate_input_line(text: &str, max_bytes: usize) -> IoResult<&str> {
     if text.len() > max_bytes {
-        return Err(IoError::new(
-            io::ErrorKind::InvalidInput,
-            format!("입력이 너무 깁니다. 최대 {max_bytes} bytes까지 입력할 수 있습니다."),
-        ));
+        return Err(input_too_long(max_bytes));
     }
     if text.contains(['\r', '\n']) {
         return Err(IoError::new(

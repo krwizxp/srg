@@ -1,5 +1,5 @@
 use crate::{
-    diagnostic::{AppError, Result},
+    diagnostic::{AppError, Result, or_abort},
     numeric::{low_u16_from_u64, low_u32_from_u64},
 };
 use std::sync::LazyLock;
@@ -40,8 +40,7 @@ pub(super) struct InflatedPage<'output>(&'output [u8]);
 impl Bits<'_> {
     const fn align_to_byte(&mut self) {
         let drop_bits = self.bit_count & 7_u32;
-        self.bit_buffer >>= drop_bits;
-        self.bit_count = self.bit_count.strict_sub(drop_bits);
+        self.consume(drop_bits);
     }
     #[inline]
     const fn consume(&mut self, count: u32) {
@@ -50,9 +49,6 @@ impl Bits<'_> {
     }
     #[inline]
     fn read(&mut self, count: u32) -> Result<u32> {
-        if count == 0 {
-            return Ok(0);
-        }
         self.refill(count);
         (self.bit_count >= count).ok_or("경계 압축 데이터가 잘렸습니다.")?;
         let val = low_u32_from_u64(self.bit_buffer & (1_u64 << count).wrapping_sub(1));
@@ -68,9 +64,7 @@ impl Bits<'_> {
             return;
         }
         if let Some(tail) = self.bytes.get(self.cursor..) {
-            if self.bit_count <= 16
-                && let Some(&chunk) = tail.first_chunk::<8>()
-            {
+            if let Some(&chunk) = tail.first_chunk::<8>() {
                 self.bit_buffer |=
                     (u64::from_le_bytes(chunk) & 0x0000_ffff_ffff_ffff) << self.bit_count;
                 self.cursor = self.cursor.wrapping_add(6);
@@ -139,10 +133,13 @@ impl Huffman {
                 let packed = (len << 9_u16) | sym;
                 let rev =
                     first.strict_add(off).reverse_bits() >> u16::BITS.strict_sub(u32::from(len));
-                if let Some(tail) = res.quick.get_mut(usize::from(rev)..) {
-                    for slot in tail.iter_mut().step_by(1_usize << len) {
-                        *slot = packed;
-                    }
+                for slot in res
+                    .quick
+                    .iter_mut()
+                    .skip(usize::from(rev))
+                    .step_by(1_usize << len)
+                {
+                    *slot = packed;
                 }
             }
             index = index.strict_add(usize::from(cnt));
@@ -368,10 +365,7 @@ impl<'output> TryFrom<(&[u8], &'output mut [u8])> for InflatedPage<'output> {
             first = first.rem_euclid(0xFFF1);
             second = second.rem_euclid(0xFFF1);
         }
-        let expected = input
-            .get(tail..)
-            .and_then(<[u8]>::first_chunk::<4>)
-            .ok_or("경계 압축 체크섬 길이 오류")?;
+        let expected = or_abort(input.last_chunk::<4>());
         (((second << 16_u32) | first) == u32::from_be_bytes(*expected))
             .ok_or("경계 압축 체크섬 오류")?;
         Ok(Self(out_slice))

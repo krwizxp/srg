@@ -6,15 +6,18 @@ use crate::{
 use std::io::Write;
 pub(super) const MAX_LADDER_ENTRIES: usize = 512;
 pub(super) const MAX_LADDER_INPUT_BYTES: usize = 64 * 1024;
-pub(super) fn write_ladder_results<'player, 'result>(
-    players: impl Iterator<Item = &'player str>,
-    results: impl Iterator<Item = &'result str>,
+pub(super) fn write_ladder_results(
+    players: &str,
+    results: &str,
     rng: &HardwareRng,
     out: &mut dyn Write,
 ) -> Result<()> {
     let mut result_entries = [""; MAX_LADDER_ENTRIES];
     let mut entry_count = 0_usize;
-    for (slot, result) in result_entries.iter_mut().zip(results) {
+    for (slot, result) in result_entries
+        .iter_mut()
+        .zip(results.split(',').map(str::trim))
+    {
         *slot = result;
         entry_count = entry_count.strict_add(1);
     }
@@ -25,7 +28,11 @@ pub(super) fn write_ladder_results<'player, 'result>(
         result_entries.swap(index, swap_index);
     }
     writeln!(out, "사다리타기 결과:")?;
-    for (player, result) in players.zip(result_entries.iter().take(entry_count)) {
+    for (player, result) in players
+        .split(',')
+        .map(str::trim)
+        .zip(result_entries.iter().take(entry_count))
+    {
         writeln!(
             out,
             "{} -> {}",

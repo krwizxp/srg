@@ -1,4 +1,4 @@
-const BINOMIAL_VALUES = Uint32Array.from({ length: 408 }, (_, index) => binomial(Math.floor(index / 8), index % 8));
+const BINOMIAL_VALUES = Uint32Array.from({ length: 400 }, (_, index) => binomial(Math.floor(index / 8), index % 8));
 const BYTE_BIN = Array.from({ length: 256 }, (_, index) => index.toString(2).padStart(8, "0"));
 const BYTE_HEX = Array.from({ length: 256 }, (_, index) => index.toString(16).toUpperCase().padStart(2, "0"));
 const ASCII_CHARS = Array.from({ length: 94 }, (_, index) => String.fromCodePoint(33 + index));
@@ -48,17 +48,13 @@ function affineF64(ratio, scale, scalePower, offset, offsetPower, addend) {
 	bitsView.setFloat64(0, ratio);
 	const bits = bitsView.getBigUint64(0);
 	const exponent = Number((bits >> 52n) & 2047n);
-	if (exponent === 2047) throw new RangeError("유한한 f64 좌표값이 필요합니다.");
 	let significand = bits & 0xfffffffffffffn;
 	if (exponent) significand |= 0x10000000000000n;
-	if (bits & 0x8000000000000000n) significand = -significand;
 	const product = scale * significand;
 	if (!product) return addend;
 	const productPower = scalePower + (exponent ? exponent - 1075 : -1074);
 	const offsetShift = offsetPower - productPower;
-	const value = offsetShift >= 0
-		? Number(product + (offset << BigInt(offsetShift))) * 2 ** productPower
-		: Number((product << BigInt(-offsetShift)) + offset) * 2 ** offsetPower;
+	const value = Number(product + (offset << BigInt(offsetShift))) * 2 ** productPower;
 	if (!Number.isFinite(value) || Math.abs(value) < 2 ** -1022) throw new RangeError("좌표값이 normal finite f64 범위를 벗어났습니다.");
 	return value;
 }
@@ -190,7 +186,7 @@ function finishNmsGlyphs(num, data) {
 }
 async function* convertNumber(num, sampleKorea) {
 	const data = {
-		number: num, lotto: { values: [] }, lotto7: { values: [] }, euroMain: { values: [] }, euroLucky: { values: [] },
+		number: num, lotto: { values: null }, lotto7: { values: null }, euroMain: { values: null }, euroLucky: { values: null },
 		pin: 0, password: [], hangul: [], planet: 0, system: 0,
 	};
 	fillFixedCoordinates(num, data);
@@ -198,14 +194,14 @@ async function* convertNumber(num, sampleKorea) {
 	let korea = await sampler.next();
 	try {
 		fillWord(num, data);
-		for (let attempt = 0; !isComplete(data, korea) && attempt < SUPPLEMENT_LIMIT; attempt++) {
+		for (let attempt = 0; !isComplete(data, korea); attempt++) {
+			if (attempt === SUPPLEMENT_LIMIT) {
+				const name = !isBasicComplete(data) ? "기본 필드" : data.hangul.length !== 4 ? "한글 음절" : "대한민국 좌표";
+				throw new Error(`${name} 보완 난수 시도 횟수를 초과했습니다.`);
+			}
 			const supp = yield;
 			fillWord(supp.value, data);
 			if (!korea.done) korea = await sampler.next({ value: supp.value, bitsRemaining: 64 });
-		}
-		if (!isComplete(data, korea)) {
-			const name = !isBasicComplete(data) ? "기본 필드" : data.hangul.length !== 4 ? "한글 음절" : !korea.done ? "대한민국 좌표" : "미완성 필드";
-			throw new Error(`${name} 보완 난수 시도 횟수를 초과했습니다.`);
 		}
 		data.korea = korea.value;
 		finishNmsGlyphs(num, data);
