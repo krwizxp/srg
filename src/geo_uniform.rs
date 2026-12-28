@@ -16,18 +16,23 @@ pub(super) struct BoundaryAreaBounds {
     south_area: f64,
     west: f64,
 }
+impl BoundaryAreaBounds {
+    pub(super) fn contains(&self, lon: f64, lat: f64) -> bool {
+        lon >= self.west && lon <= self.east && lat >= self.south && lat <= self.north
+    }
+}
 impl TryFrom<[f64; 4]> for BoundaryAreaBounds {
     type Error = AppError;
     fn try_from(bounds: [f64; 4]) -> Result<Self> {
         let [west, south, east, north] = bounds;
         (bounds.into_iter().all(f64::is_finite)
-            && west >= -180.0_f64
-            && east <= 180.0_f64
+            && west >= 124.0_f64
+            && east <= 132.0_f64
             && west < east
             && south >= 32.0_f64
             && north <= 40.0_f64
             && south < north)
-            .ok_or("대한민국 등면적 좌표 범위 오류")?;
+            .ok_or("대한민국 경계 범위 오류")?;
         let south_area = cumulative_area_and_derivative(south).0;
         let area_span = cumulative_area_and_derivative(north).0 - south_area;
         Ok(Self {

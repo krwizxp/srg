@@ -8,7 +8,7 @@ use core::{
     ptr::{NonNull, null_mut},
     slice, str,
 };
-use std::{process, sync::LazyLock, time::Instant};
+use std::{sync::LazyLock, time::Instant};
 #[link(name = "curl")]
 unsafe extern "C" {
     fn curl_easy_cleanup(curl: *mut Curl);
@@ -192,7 +192,7 @@ impl Client {
             self.easy_handle = None;
             return Err(error(context, &msg));
         }
-        if let Err(scheme_error) = scheme_result.unwrap_or_else(|| process::abort()) {
+        if let Some(Err(scheme_error)) = scheme_result {
             self.easy_handle = None;
             return Err(scheme_error);
         }

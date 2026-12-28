@@ -82,7 +82,6 @@ struct BaselineRttState {
     had_previous_sample: bool,
     next_sample_at: Instant,
     pending_generation: Option<u64>,
-    previous_sample: Option<TimeSample>,
     rtt_nanos: [u128; NUM_SAMPLES],
     started: bool,
 }
@@ -184,7 +183,6 @@ impl Activity {
             had_previous_sample,
             next_sample_at: now,
             pending_generation: None,
-            previous_sample: None,
             rtt_nanos: [0; NUM_SAMPLES],
             started: false,
         }))
@@ -337,7 +335,7 @@ impl AppState {
             if matches!(polled, Ok(Some(_))) {
                 cd.next_sample_at = next_at;
             }
-            if cd.pending_sample_generation.is_none() && now >= cd.next_sample_at {
+            if now >= cd.next_sample_at {
                 self.sample_worker
                     .ensure_fetch(&mut cd.pending_sample_generation);
             }
@@ -350,7 +348,7 @@ impl AppState {
                     let sample_now = Instant::now();
                     let live_rtt = blend_rtt::<7>(cd.live_rtt, sample.rtt);
                     let eff_rtt = live_rtt.max(sample.rtt);
-                    (sample.rtt <= MAX_FINAL_SAMPLE_RTT && eff_rtt <= MAX_FINAL_SAMPLE_RTT)
+                    (eff_rtt <= MAX_FINAL_SAMPLE_RTT)
                         .ok_or("최종 샘플 또는 액션 RTT가 허용 범위를 벗어났습니다.")?;
                     if let Some(guard) = cd.http_guard.as_mut() {
                         let exp = cal.current_server_time_at(sample.response_received_inst)?;
@@ -520,21 +518,19 @@ impl AppState {
                 );
             }
         }
-        let had_pending = base.pending_generation.is_some();
         let Some(res) = self.sample_worker.poll_fetch(&mut base.pending_generation) else {
-            if !had_pending && now >= base.next_sample_at {
+            if now >= base.next_sample_at {
                 self.sample_worker
                     .ensure_fetch(&mut base.pending_generation);
             }
             return (Activity::MeasureBaselineRtt(base), None);
         };
         let idx = base.attempts;
-        let next_base = match res {
+        let previous_sample = match res {
             Ok(sample) => {
                 *or_abort(base.rtt_nanos.get_mut(idx)) = sample.rtt.as_nanos();
-                base.previous_sample = Some(sample);
                 base.had_previous_sample = true;
-                sample.response_received_inst
+                sample
             }
             Err(err) => {
                 append_error_detail(msg_buf, "RTT 샘플 수집 실패: ", err);
@@ -542,14 +538,16 @@ impl AppState {
             }
         };
         base.attempts = idx.strict_add(1);
-        let Some(next_at) = next_base.checked_add(ADAPTIVE_POLL_INTERVAL) else {
+        let Some(next_at) = previous_sample
+            .response_received_inst
+            .checked_add(ADAPTIVE_POLL_INTERVAL)
+        else {
             return transition_to_retry("다음 RTT 샘플 시각 계산 실패.", base.had_previous_sample);
         };
-        base.next_sample_at = next_at;
         if base.attempts < NUM_SAMPLES {
+            base.next_sample_at = next_at;
             return (Activity::MeasureBaselineRtt(base), None);
         }
-        let previous_sample = or_abort(base.previous_sample);
         base.rtt_nanos.sort_unstable();
         let sum = base
             .rtt_nanos
@@ -684,7 +682,7 @@ impl AppState {
                 | Activity::MeasureBaselineRtt(_) => ADAPTIVE_POLL_INTERVAL,
                 Activity::Predicting(_) | Activity::Retrying(_, _) => Duration::from_millis(45),
             };
-            let mut timeout = if Self::should_update_display(&activity, pre_wait) {
+            let mut timeout = if Self::server_time_for_display(&activity, pre_wait).is_some() {
                 act_poll.min(
                     self.display_interval
                         .saturating_sub(pre_wait.saturating_duration_since(self.last_display)),
@@ -757,20 +755,19 @@ impl AppState {
         }
         Ok(())
     }
-    fn should_update_display(activity: &Activity, now: Instant) -> bool {
-        let Some(st) = activity.server_time() else {
-            return false;
-        };
-        let Activity::FinalCountdown(cd) = *activity else {
-            return true;
-        };
-        trigger_instant_for_target(
-            st,
-            cd.target_time,
-            one_way_delay(cd.http_guard, cd.live_rtt),
-        )
-        .ok()
-        .is_none_or(|trig| trig.saturating_duration_since(now) > FINAL_COUNTDOWN_FREEZE_WINDOW)
+    fn server_time_for_display(activity: &Activity, now: Instant) -> Option<ServerTime> {
+        let st = activity.server_time()?;
+        if let Activity::FinalCountdown(cd) = *activity
+            && let Ok(trig) = trigger_instant_for_target(
+                st,
+                cd.target_time,
+                one_way_delay(cd.http_guard, cd.live_rtt),
+            )
+            && trig.saturating_duration_since(now) <= FINAL_COUNTDOWN_FREEZE_WINDOW
+        {
+            return None;
+        }
+        Some(st)
     }
     #[cfg(target_os = "windows")]
     fn sync_high_res_timer_state(
@@ -808,8 +805,7 @@ impl AppState {
         output: &mut dyn io::Write,
     ) -> Result<()> {
         if now.saturating_duration_since(self.last_display) >= self.display_interval
-            && Self::should_update_display(activity, now)
-            && let Some(st) = activity.server_time()
+            && let Some(st) = Self::server_time_for_display(activity, now)
         {
             let mut cur = ByteCursor::new(&mut self.line_buf);
             cur.write_bytes("\r서버 시간: ".as_bytes());

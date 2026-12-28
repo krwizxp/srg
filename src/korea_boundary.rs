@@ -52,7 +52,6 @@ pub(super) struct BoundaryCache {
 struct BoundaryIndex {
     area_bounds: BoundaryAreaBounds,
     atlas_states: &'static [u8],
-    bounds: [f64; 4],
     column_count: u16,
     divisor: f64,
     fine_divisor: f64,
@@ -118,6 +117,7 @@ impl BoundaryCache {
         index: &BoundaryIndex,
         page_num: u32,
         tile_num: usize,
+        loaded: Option<Vec<[f64; 2]>>,
     ) -> Result<&[[f64; 2]]> {
         if self.slots.is_empty() {
             self.slots.resize(index.page_count, 0);
@@ -127,50 +127,24 @@ impl BoundaryCache {
             .slots
             .get(page_idx)
             .ok_or("대한민국 경계 블록 순번 오류")?;
-        let slot_idx = if existing != 0 {
-            let idx = usize::from(existing.strict_sub(1));
-            let &mut (_, ref mut used, _) = self
+        if existing != 0 {
+            let entry = self
                 .pages
-                .get_mut(idx)
+                .get_mut(usize::from(existing.strict_sub(1)))
                 .ok_or("대한민국 경계 캐시 위치 오류")?;
-            *used = true;
-            idx
+            entry.1 = true;
+            return Ok(&entry.2.vertices);
+        }
+        let vertices = if let Some(vertices) = loaded {
+            vertices
         } else {
             let RawPage::Chain(_, _, _, _, vertices) =
                 index.page(page_idx, tile_num, &mut self.scratch)?
             else {
                 return Err("대한민국 경계 블록 종류 오류".into());
             };
-            self.insert_chain(index, page_num, vertices)?
+            vertices
         };
-        self.pages
-            .get(slot_idx)
-            .map(|entry| entry.2.vertices.as_ref())
-            .ok_or_else(|| "대한민국 경계 캐시 위치 오류".into())
-    }
-    fn insert_chain(
-        &mut self,
-        index: &BoundaryIndex,
-        page_num: u32,
-        vertices: Vec<[f64; 2]>,
-    ) -> Result<usize> {
-        if self.slots.is_empty() {
-            self.slots.resize(index.page_count, 0);
-        }
-        let page_idx = page_num as usize;
-        let existing = *self
-            .slots
-            .get(page_idx)
-            .ok_or("대한민국 경계 블록 순번 오류")?;
-        if existing != 0 {
-            let idx = usize::from(existing.strict_sub(1));
-            let &mut (_, ref mut used, _) = self
-                .pages
-                .get_mut(idx)
-                .ok_or("대한민국 경계 캐시 위치 오류")?;
-            *used = true;
-            return Ok(idx);
-        }
         let [b0, b1, b2, b3, ..] = vertices
             .len()
             .strict_mul(16)
@@ -222,7 +196,10 @@ impl BoundaryCache {
             .ok_or("대한민국 경계 블록 순번 오류")? = u16::from_le_bytes([s0, s1]);
         self.bytes = self.bytes.strict_add(add);
         self.pages.push((page_num, true, decoded));
-        Ok(idx)
+        self.pages
+            .last()
+            .map(|entry| entry.2.vertices.as_ref())
+            .ok_or_else(|| "대한민국 경계 캐시 위치 오류".into())
     }
 }
 impl BoundaryIndex {
@@ -237,9 +214,8 @@ impl BoundaryIndex {
         cache: &mut BoundaryCache,
     ) -> Result<bool> {
         let mut build = || -> Result<(TileSummary, bool)> {
-            let (mut parity, mut boundary, mut parity_base, mut chains_started) =
-                (false, false, false, false);
-            let (mut last_endpoint, mut last_chain) = (None, None);
+            let (mut parity, mut boundary, mut parity_base) = (false, false, false);
+            let mut last_chain = None;
             let (mut parity_endpoints, mut chains) = (
                 Vec::new(),
                 Vec::with_capacity((tile.count as usize).saturating_sub(1)),
@@ -248,20 +224,18 @@ impl BoundaryIndex {
                 let page_num = tile.first.strict_add(offset);
                 match self.page(page_num as usize, tile_num, &mut cache.scratch)? {
                     RawPage::Parity(base, endpoints) => {
-                        (!chains_started
+                        (last_chain.is_none()
                             && (offset == 0 || !base)
-                            && last_endpoint
+                            && parity_endpoints
+                                .last()
                                 .zip(endpoints.first())
-                                .is_none_or(|(prev, next)| prev < *next))
+                                .is_none_or(|(prev, next)| prev < next))
                         .ok_or("대한민국 경계 교차 블록 순서 오류")?;
                         parity ^= base
                             ^ !endpoints
                                 .partition_point(|edge| *edge <= point.latitude)
                                 .is_multiple_of(2);
                         parity_base |= base;
-                        if let Some(&last) = endpoints.last() {
-                            last_endpoint = Some(last);
-                        }
                         if parity_endpoints.is_empty() {
                             parity_endpoints = endpoints;
                         } else {
@@ -281,31 +255,18 @@ impl BoundaryIndex {
                             first.strict_add(u32::from_le_bytes([b0, b1, b2, b3])),
                         ));
                         (offset > 0).ok_or("대한민국 경계 교차 블록 누락")?;
-                        chains_started = true;
-                        let &[first_lon, first_lat] =
-                            vertices.first().ok_or("대한민국 경계 정점 누락")?;
+                        let (&[first_lon, first_lat], rest) =
+                            vertices.split_first().ok_or("대한민국 경계 정점 누락")?;
                         let &[_, last_lat] = vertices.last().ok_or("대한민국 경계 정점 누락")?;
                         let (mut min_lon, mut max_lon, mut min_lat, mut max_lat) =
                             (first_lon, first_lon, first_lat, first_lat);
-                        for &[lon, lat] in &vertices {
+                        for &[lon, lat] in rest {
                             min_lon = min_lon.min(lon);
                             max_lon = max_lon.max(lon);
                             min_lat = min_lat.min(lat);
                             max_lat = max_lat.max(lat);
                         }
-                        if point.latitude >= min_lat
-                            && point.latitude <= max_lat
-                            && point.longitude <= max_lon
-                        {
-                            if point.longitude < min_lon {
-                                parity ^=
-                                    (first_lat > point.latitude) != (last_lat > point.latitude);
-                            } else {
-                                boundary |= check_chain_segments(point, &vertices, &mut parity)?;
-                                let _slot = cache.insert_chain(self, page_num, vertices)?;
-                            }
-                        }
-                        chains.push(ChainSummary {
+                        let chain = ChainSummary {
                             first_lat,
                             last_lat,
                             max_lat,
@@ -313,11 +274,16 @@ impl BoundaryIndex {
                             min_lat,
                             min_lon,
                             page_num,
-                        });
+                        };
+                        if chain.needs_segments(point, &mut parity) {
+                            boundary |= check_chain_segments(point, &vertices, &mut parity)?;
+                            cache.chain_vertices(self, page_num, tile_num, Some(vertices))?;
+                        }
+                        chains.push(chain);
                     }
                 }
             }
-            chains_started.ok_or("대한민국 경계 링 누락")?;
+            last_chain.is_some().ok_or("대한민국 경계 링 누락")?;
             Ok((
                 TileSummary {
                     chains: chains.into_boxed_slice(),
@@ -411,17 +377,10 @@ impl BoundaryIndex {
                 .partition_point(|edge| *edge <= point.latitude)
                 .is_multiple_of(2);
         for chain in &summary.chains {
-            if point.latitude < chain.min_lat
-                || point.latitude > chain.max_lat
-                || point.longitude > chain.max_lon
-            {
+            if !chain.needs_segments(point, &mut parity) {
                 continue;
             }
-            if point.longitude < chain.min_lon {
-                parity ^= (chain.first_lat > point.latitude) != (chain.last_lat > point.latitude);
-                continue;
-            }
-            let vertices = cache.chain_vertices(self, chain.page_num, tile_num)?;
+            let vertices = cache.chain_vertices(self, chain.page_num, tile_num, None)?;
             if check_chain_segments(point, vertices, &mut parity)? {
                 return Ok(true);
             }
@@ -502,7 +461,6 @@ impl BoundaryIndex {
                 let [p0, p1, p2, p3, p4, p5, p6, p7] =
                     array::from_fn(|_| or_abort(piter.next()).as_chunks::<2>().0);
                 let mut vertices = Vec::with_capacity(cnt.strict_add(1));
-                let [west, south, east, north] = self.bounds;
                 for (((b0, b1), (b2, b3)), ((b4, b5), (b6, b7))) in p0
                     .iter()
                     .zip(p1)
@@ -515,7 +473,8 @@ impl BoundaryIndex {
                     let lat = f64::from_le_bytes([
                         b0[1], b1[1], b2[1], b3[1], b4[1], b5[1], b6[1], b7[1],
                     ]);
-                    (lon >= west && lon <= east && lat >= south && lat <= north)
+                    self.area_bounds
+                        .contains(lon, lat)
                         .ok_or("대한민국 경계 정점 범위 오류")?;
                     vertices.push([lon, lat]);
                 }
@@ -551,12 +510,7 @@ impl BoundaryIndex {
             .checked_sub(part.first)
             .filter(|&loc| loc < part.count)
             .ok_or("대한민국 경계 블록 순번 오류")?;
-        let ent = 64_usize.strict_add(local.strict_mul(12));
-        let (start, size, raw_size) = (
-            read_count(bytes, ent)?,
-            read_count(bytes, ent.strict_add(4))?,
-            read_count(bytes, ent.strict_add(8))?,
-        );
+        let (start, size, raw_size) = read_page_entry(bytes, local)?;
         let compressed = bytes
             .get(start..start.strict_add(size))
             .ok_or("대한민국 경계 블록 위치 오류")?;
@@ -577,12 +531,7 @@ impl BoundaryIndex {
             .ok_or("대한민국 경계 조각 버전·길이 오류")?;
         let mut exp = 64_usize.strict_add(part.count.strict_mul(12));
         for local in 0..part.count {
-            let ent = 64_usize.strict_add(local.strict_mul(12));
-            let (start, size, raw_size) = (
-                read_count(bytes, ent)?,
-                read_count(bytes, ent.strict_add(4))?,
-                read_count(bytes, ent.strict_add(8))?,
-            );
+            let (start, size, raw_size) = read_page_entry(bytes, local)?;
             (start == exp && size > 0 && (32..=0x8000).contains(&raw_size))
                 .ok_or("대한민국 경계 압축 블록 인덱스 오류")?;
             exp = start
@@ -639,14 +588,7 @@ impl TryFrom<(&[u8], usize)> for BoundaryIndex {
             read_f64(bytes, 88)?,
         ];
         let [west, south, east, north] = bounds;
-        (bounds.into_iter().all(f64::is_finite)
-            && west >= 124.0_f64
-            && east <= 132.0_f64
-            && west < east
-            && south >= 32.0_f64
-            && north <= 40.0_f64
-            && south < north)
-            .ok_or("대한민국 경계 범위 오류")?;
+        let area_bounds = BoundaryAreaBounds::try_from(bounds)?;
         let (grid_west, grid_south, divisor) =
             (read_f64(bytes, 48)?, read_f64(bytes, 56)?, f64::from(scale));
         let inv_divisor = 1.0_f64 / divisor;
@@ -770,9 +712,8 @@ impl TryFrom<(&[u8], usize)> for BoundaryIndex {
             })
             .ok_or("대한민국 세부 격자 상태 오류")?;
         Ok(Self {
-            area_bounds: BoundaryAreaBounds::try_from(bounds)?,
+            area_bounds,
             atlas_states,
-            bounds,
             column_count: u16::try_from(cols)
                 .ok()
                 .ok_or("대한민국 경계 격자 열 범위 오류")?,
@@ -795,6 +736,21 @@ impl TryFrom<(&[u8], usize)> for BoundaryIndex {
             tile_states: tile_states.into_boxed_slice(),
             vertex_count: vert_cnt,
         })
+    }
+}
+impl ChainSummary {
+    fn needs_segments(&self, point: &Coordinates, parity: &mut bool) -> bool {
+        if point.latitude < self.min_lat
+            || point.latitude > self.max_lat
+            || point.longitude > self.max_lon
+        {
+            return false;
+        }
+        if point.longitude < self.min_lon {
+            *parity ^= (self.first_lat > point.latitude) != (self.last_lat > point.latitude);
+            return false;
+        }
+        true
     }
 }
 impl ExactOrient2d {
@@ -969,6 +925,14 @@ fn read_count(bytes: &[u8], offset: usize) -> Result<usize> {
 }
 fn read_f64(bytes: &[u8], offset: usize) -> Result<f64> {
     Ok(f64::from_le_bytes(read_chunk(bytes, offset)?))
+}
+fn read_page_entry(bytes: &[u8], local: usize) -> Result<(usize, usize, usize)> {
+    let ent = 64_usize.strict_add(local.strict_mul(12));
+    Ok((
+        read_count(bytes, ent)?,
+        read_count(bytes, ent.strict_add(4))?,
+        read_count(bytes, ent.strict_add(8))?,
+    ))
 }
 fn read_u32(bytes: &[u8], offset: usize) -> Result<u32> {
     Ok(u32::from_le_bytes(read_chunk(bytes, offset)?))
