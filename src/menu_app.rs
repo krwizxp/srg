@@ -99,8 +99,8 @@ impl MenuApp {
                             Some(count),
                         )?;
                         write_ladder_results(
-                            self.input_buffer.split(',').map(str::trim),
-                            self.ladder_results_storage.split(',').map(str::trim),
+                            &self.input_buffer,
+                            &self.ladder_results_storage,
                             &self.rng,
                             out,
                         )?;

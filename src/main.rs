@@ -2,8 +2,7 @@ extern crate alloc;
 use self::{command::CliCommand, diagnostic::Result, file_output::OutputFile, menu_app::MenuApp};
 #[cfg(target_arch = "x86_64")]
 use self::{
-    hardware_rng::{HardwareRandomSource, HardwareRng},
-    korea_boundary::BoundaryCache,
+    hardware_rng::HardwareRng, korea_boundary::BoundaryCache,
     random_data::generate_random_data_with_rng,
 };
 use core::fmt;
@@ -107,18 +106,17 @@ fn main() -> Result<()> {
     #[cfg(target_arch = "x86_64")]
     {
         let mut err = stderr().lock();
-        match app.rng.source() {
-            HardwareRandomSource::RdSeed | HardwareRandomSource::RdRand => {
-                app.rng.write_initial_source_notice(&mut err)?;
-                let mut boundary_cache = BoundaryCache::default();
-                let data = generate_random_data_with_rng(&app.rng, &mut boundary_cache)?;
-                app.rng.write_rdseed_fallback_notice(&mut err)?;
-                app.output_file.persist_and_print(&data)?;
-            }
-            HardwareRandomSource::None => err.write_all(
+        if let Some(notice) = app.rng.initial_source_notice() {
+            writeln!(err, "{notice}")?;
+            let mut boundary_cache = BoundaryCache::default();
+            let data = generate_random_data_with_rng(&app.rng, &mut boundary_cache)?;
+            app.rng.write_rdseed_fallback_notice(&mut err)?;
+            app.output_file.persist_and_print(&data)?;
+        } else {
+            err.write_all(
                 "[경고] RDSEED/RDRAND를 지원하지 않아 하드웨어 RNG 기능(메뉴 1~4)을 비활성화합니다. 메뉴 5/7은 사용 가능합니다.\n"
                     .as_bytes(),
-            )?,
+            )?;
         }
     }
     app.run()

@@ -21,6 +21,13 @@ pub(super) struct HardwareRng {
     stop_pending: AtomicBool,
 }
 impl HardwareRng {
+    pub(super) fn initial_source_notice(&self) -> Option<&'static str> {
+        match self.source() {
+            HardwareRandomSource::RdSeed => Some("CPU가 RDSEED를 지원하여 RDSEED를 사용합니다."),
+            HardwareRandomSource::RdRand => Some("RDSEED를 미지원하여 RDRAND를 사용합니다."),
+            HardwareRandomSource::None => None,
+        }
+    }
     pub(super) fn new() -> Self {
         Self {
             fallback_notice_pending: AlignedAtomicBool(AtomicBool::new(false)),
@@ -132,14 +139,6 @@ impl HardwareRng {
             spin_loop();
         }
         false
-    }
-    pub(super) fn write_initial_source_notice(&self, err: &mut dyn Write) -> Result<()> {
-        let msg = match self.source() {
-            HardwareRandomSource::RdSeed => "CPU가 RDSEED를 지원하여 RDSEED를 사용합니다.",
-            HardwareRandomSource::RdRand => "RDSEED를 미지원하여 RDRAND를 사용합니다.",
-            HardwareRandomSource::None => return Ok(()),
-        };
-        writeln!(err, "{msg}").map_err(Into::into)
     }
     pub(super) fn write_rdseed_fallback_notice(&self, err: &mut dyn Write) -> Result<()> {
         if self

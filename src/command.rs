@@ -9,7 +9,7 @@ cfg_select! {
             FILE_NAME,
             batch::regenerate_with_count,
             file_output::OutputFile,
-            hardware_rng::{HardwareRandomSource, HardwareRng},
+            hardware_rng::HardwareRng,
             input::{BATCH_COUNT_INPUT_MAX_BYTES, parse_regular_f64, validate_batch_count, validate_ladder_csv},
             ladder::{MAX_LADDER_INPUT_BYTES, write_ladder_results},
             random_number::{FLOAT_INPUT_ERROR, MIN_ALLOWED_INTEGER_VALUE, generate_random_float, generate_random_integer},
@@ -60,12 +60,7 @@ impl CliCommand {
             }),
             #[cfg(target_arch = "x86_64")]
             Self::Ladder { players, results } => Self::run_with_rng(&mut err, &mut |rng| {
-                write_ladder_results(
-                    players.split(',').map(str::trim),
-                    results.split(',').map(str::trim),
-                    rng,
-                    &mut out,
-                )
+                write_ladder_results(&players, &results, rng, &mut out)
             }),
             #[cfg(target_arch = "x86_64")]
             Self::RandomFloat { max, min } => Self::run_with_rng(&mut err, &mut |rng| {
@@ -104,9 +99,10 @@ impl CliCommand {
         run: &mut dyn FnMut(&HardwareRng) -> Result<()>,
     ) -> Result<()> {
         let rng = HardwareRng::new();
-        (rng.source() != HardwareRandomSource::None)
+        let notice = rng
+            .initial_source_notice()
             .ok_or("RDSEED·RDRAND를 지원하지 않는 CPU입니다.")?;
-        rng.write_initial_source_notice(err)?;
+        writeln!(err, "{notice}")?;
         run(&rng)?;
         rng.write_rdseed_fallback_notice(err)
     }
