@@ -2812,13 +2812,15 @@
 			(_lat, _lon, lat6, lon6) => `https://map.naver.com/?lng=${lon6}&lat=${lat6}&title=${lat6}%2C%20${lon6}`,
 			(lat, lon) => `https://map.kakao.com/link/map/${lat}%20${lon},${lat},${lon}`,
 		];
+		const latitudeText = r => r._lat6 ??= fmtCoord6(r.latStr);
+		const longitudeText = r => r._lon6 ??= fmtCoord6(r.lonStr);
 		on(mapPopover, "beforetoggle", (e) => {
 			if (e.newState !== "open") return;
 			const btn = e.source;
 			if (!btn?.matches("button.map-btn")) return;
 			const r = state.records[Number(btn.dataset.idx)];
 			const { latStr: lat, lonStr: lon } = r;
-			const lat6 = r._lat6 ??= fmtCoord6(lat), lon6 = r._lon6 ??= fmtCoord6(lon);
+			const lat6 = latitudeText(r), lon6 = longitudeText(r);
 			for (let i = 0; i < MAP_BUILDERS.length; i++)
 				mapAnchors[i].href = MAP_BUILDERS[i](lat, lon, lat6, lon6);
 		});
@@ -2975,13 +2977,13 @@
 			pageNav.hidden = visibleCount === 0;
 			pagePrev.disabled = state.page === 0;
 			pageNext.disabled = state.page + 1 >= pageCount;
-			const shown = Math.min(pageSize, Math.max(0, visibleCount - state.page * pageSize));
+			const start = state.page * pageSize, shown = Math.min(pageSize, Math.max(0, visibleCount - start));
 			resultsCount.textContent = `${fmt(shown)} / ${fmt(visibleCount)}개 표시`;
 			const key = `${state.page}:${pageCount}`;
 			if (pageNav.hidden && (numberFocus || edgeFocus)) byId("results-title").focus(NO_SCROLL);
 			if (key === pageKey) {
 				if (!pageNav.hidden && edgeFocus && active.disabled) query('[aria-current="page"]', pageNumbers)?.focus(NO_SCROLL);
-				return;
+				return start;
 			}
 			pageKey = key;
 			const current = state.page + 1;
@@ -3005,6 +3007,7 @@
 			pageNumbers.replaceChildren(fragment);
 			if (!pageNav.hidden && (numberFocus || (edgeFocus && active.disabled)))
 				(query(`[data-page="${focusedPage}"]`, pageNumbers) || query('[aria-current="page"]', pageNumbers))?.focus(NO_SCROLL);
+			return start;
 		}
 		function applyFilters() {
 			const f = filterState, indices = state.visibleIndices, records = state.records;
@@ -3030,8 +3033,7 @@
 			pageFrame = null;
 			mapPopover.hidePopover();
 			const indices = state.visibleIndices, visibleCount = indices.length;
-			updatePages(visibleCount);
-			const start = state.page * pageSize, end = Math.min(visibleCount, start + pageSize);
+			const start = updatePages(visibleCount), end = Math.min(visibleCount, start + pageSize);
 			const fragment = document.createDocumentFragment();
 			let matchedRow = null;
 			for (let position = start; position < end; position++) {
@@ -3040,7 +3042,9 @@
 				fragment.append(tr);
 			}
 			resultBody.replaceChildren(fragment);
-			syncSelection(matchedRow);
+			const target = matchedRow || resultBody.firstElementChild;
+			if (target) selectRecord(target, false);
+			else resetInspector();
 			tableWrap.classList.toggle("has-results", state.processed > 0);
 			if (resetScroll) tableWrap.scrollTop = 0;
 		}
@@ -3048,13 +3052,12 @@
 			if (pageFrame !== null || filterTimer !== null) return;
 			tableWrap.classList.add("has-results");
 			if (visibleIndex < 0) return;
-			const visibleCount = state.visibleIndices.length;
-			updatePages(visibleCount);
-			const start = state.page * pageSize, end = Math.min(visibleCount, start + pageSize);
-			if (visibleIndex < start || visibleIndex >= end) return;
+			const start = updatePages(state.visibleIndices.length);
+			if (visibleIndex < start || visibleIndex >= start + pageSize) return;
 			if (resultBody.children.length !== (visibleIndex - start)) return queuePage();
-			resultBody.append(createRow(state.records[index], index));
-			if (selectedIndex < 0) selectRecord(index, false);
+			const row = createRow(state.records[index], index);
+			resultBody.append(row);
+			if (selectedIndex < 0) selectRecord(row, false);
 		}
 		const queuePage = () => { pageFrame ??= requestAnimationFrame(() => renderPage()); };
 		function scheduleFilter() {
@@ -3140,6 +3143,8 @@
 				updateUIState();
 			},
 		};
+		const progressPercent = () => state.records.length ? Math.round(state.processed / state.records.length * 100) : 0;
+		function updateUseOutput() { useOutput.disabled = !outputReady || state.task !== null; }
 		function updateUIState() {
 			const active = document.activeElement, ownedFocus = UI_CONTROLS.includes(active);
 			const s = statusRow.dataset.state = state.status, isBusy = state.task !== null;
@@ -3147,7 +3152,7 @@
 			progressIndicator.hidden = !isBusy;
 			percentText.hidden = s === "parsing";
 			if (s === "parsing") progressBar.removeAttribute("value");
-			else progressBar.value = state.records.length ? Math.round(state.processed / state.records.length * 100) : 0;
+			else progressBar.value = progressPercent();
 			tableWrap.toggleAttribute("data-running", s === "running");
 			tableWrap.ariaBusy = String(state.isRunning);
 			parseBtn.disabled = fileInput.disabled = isBusy;
@@ -3159,7 +3164,7 @@
 			startBtn.hidden = isBusy;
 			stopBtn.hidden = !isBusy;
 			pauseBtn.hidden = s !== "running" && s !== "pausing";
-			useOutput.disabled = isBusy || !outputReady;
+			updateUseOutput();
 			updateWorkflowStep();
 			if (ownedFocus && (active.disabled || active.hidden)) {
 				const next = s === "running" ? pauseBtn : s === "paused" ? resumeBtn : isBusy ? stopBtn : state.records.length ? startBtn : parseBtn;
@@ -3189,7 +3194,6 @@
 			const totalChanged = renderCache.total !== total, doneChanged = renderCache.processed !== processed;
 			const failChanged = renderCache.fail !== fail, noAddressChanged = renderCache.noAddress !== noAddress;
 			if (!(totalChanged || doneChanged || failChanged || noAddressChanged)) return;
-			updateWorkflowStep();
 			Object.assign(renderCache, { total, processed, fail, noAddress });
 			if (totalChanged) {
 				countTotal.textContent = summaryTotal.textContent = coordsCount.textContent = fmt(total);
@@ -3201,7 +3205,7 @@
 			if (failChanged) countFail.textContent = summaryFail.textContent = fmt(fail);
 			if (totalChanged || doneChanged) {
 				countRemain.textContent = summaryRemain.textContent = fmt(total - processed);
-				const pct = total ? Math.round((processed / total) * 100) : 0;
+				const pct = progressPercent();
 				if (state.status !== "parsing") progressBar.value = pct;
 				progressBar.parentElement.style.setProperty("--pct", pct);
 				percentText.textContent = `${pct}%`;
@@ -3269,10 +3273,16 @@
 			const coordTail =
 				/[^\S\r\n]*[:：][^\S\r\n]*([+-]?\d+(?:\.\d+)?)[^\S\r\n]*[,，][^\S\r\n]*([+-]?\d+(?:\.\d+)?)(?![\d.eE+-])/y;
 			const rxInlineWs = /[^\S\r\n]/;
-			const isWs = ch => ch === " " || ch === "\t" || (ch !== "\n" && ch !== "\r" && rxInlineWs.test(ch));
+			const isWs = ch => ch === " " || ch === "\t" || rxInlineWs.test(ch);
 			const out = [];
 			let invalidCount = 0;
 			let lastYield = performance.now();
+			const shouldYield = () => yieldFn && performance.now() - lastYield >= 8;
+			const yieldAndCheck = async () => {
+				await yieldFn();
+				signal?.throwIfAborted();
+				lastYield = performance.now();
+			};
 			const reader = file.stream().getReader();
 			const decoder = new TextDecoder("utf-8", { fatal: true });
 			const cancelStream = () => reader.cancel().catch(() => { });
@@ -3375,11 +3385,7 @@
 							if (end.index - start > limits.lineLimit) throw makeInputError(limits.lineLimitMessage);
 							consumeText(chunk, start, end.index);
 							start = lineBreak.lastIndex;
-							if (yieldFn && performance.now() - lastYield >= 8) {
-								await yieldFn();
-								signal?.throwIfAborted();
-								lastYield = performance.now();
-							}
+							if (shouldYield()) await yieldAndCheck();
 						}
 					} else if (bodyEnd >= start) {
 						consumeText(chunk, start, bodyEnd);
@@ -3387,11 +3393,7 @@
 					}
 					append(chunk.slice(start, trailingCr ? lastCr : chunk.length));
 					if (done) break;
-					if (yieldFn && performance.now() - lastYield >= 8) {
-						await yieldFn();
-						signal?.throwIfAborted();
-						lastYield = performance.now();
-					}
+					if (shouldYield()) await yieldAndCheck();
 				}
 				if (trailingCr || length) consumeText(emit());
 			} finally {
@@ -3748,15 +3750,15 @@
 			task.resume = null;
 		}
 		async function processRecords(task) {
-			const gen = state.generation, records = state.records, total = records.length, totalDisp = fmt(total), signal = task.controller.signal;
-			const isCurrent = () => state.task === task && state.generation === gen && !signal.aborted;
+			const records = state.records, total = records.length, totalDisp = fmt(total), signal = task.controller.signal;
+			const isCurrent = () => state.task === task && !signal.aborted;
 			let lastStatusAt = 0, lastYield = performance.now();
 			const reportProgress = (force = false) => {
 				const now = performance.now();
 				if (force || now - lastStatusAt >= 200) {
 					lastStatusAt = now;
 					paintStatus("조회 중…", "info");
-					const pct = Math.round((state.processed / total) * 100);
+					const pct = progressPercent();
 					const bucket = total <= 10 || pct === 100 ? pct : Math.floor(pct / 10) * 10;
 					if (bucket !== srStatus.progressBucket || state.processed === total) {
 						srStatus.progressBucket = bucket;
@@ -3765,6 +3767,7 @@
 				}
 				return now;
 			};
+			const shouldYieldAfterHit = hits => ((hits & 63) === 0 || state.processed === total) && reportProgress() - lastYield >= 8;
 			const cacheBatch = [], persistentCache = new Map(), unresolved = [];
 			const flushCache = async () => {
 				if (!cacheBatch.length) return;
@@ -3791,7 +3794,7 @@
 					continue;
 				}
 				commitResult(i, parsed, false);
-				if (((++memHits & 63) === 0 || state.processed === total) && reportProgress() - lastYield >= 8) {
+				if (shouldYieldAfterHit(++memHits)) {
 					await yieldAndReset();
 					if (!isCurrent()) break;
 					memNow = Date.now();
@@ -3811,7 +3814,7 @@
 					if (!row) continue;
 					putMemoryCache(cacheKey, row.parsed, row.savedAt);
 					commitResult(i, row.parsed, false);
-					if (((++diskHits & 63) === 0 || state.processed === total) && reportProgress() - lastYield >= 8) {
+					if (shouldYieldAfterHit(++diskHits)) {
 						await yieldAndReset();
 						if (!isCurrent()) break;
 					}
@@ -3868,7 +3871,7 @@
 					if (cacheHit && now - lastYield >= 8) await yieldAndReset();
 				} catch (err) {
 					if (signal.aborted && err?.name === "AbortError") break;
-					if (state.task !== task || state.generation !== gen) break;
+					if (state.task !== task) break;
 					console.error(err);
 					task.resume = null;
 					finishTask(`오류로 중단됨: (${fmt(i1)}/${totalDisp}) ${errorMessage(err)}`, "error");
@@ -3876,7 +3879,7 @@
 				}
 			}
 			await flushCache();
-			if (state.task !== task || state.generation !== gen) return;
+			if (state.task !== task) return;
 			if (pageFrame !== null) {
 				cancelAnimationFrame(pageFrame);
 				renderPage();
@@ -3887,7 +3890,7 @@
 				finishTask(failed ? `조회 완료 · 실패 ${fmt(failed)}건` : "조회 완료", failed === total ? "error" : failed || noAddress ? "warn" : "success");
 			}
 		}
-		function finishTask(message, type = "info") {
+		function finishTask(message, type) {
 			state.setStatus("idle");
 			showStatus(message, type);
 		}
@@ -3908,15 +3911,14 @@
 			tr.dataset.selected = selected;
 			c0.textContent = index + 1;
 			const button = c1.firstElementChild, subEl = button.lastElementChild;
-			button.dataset.record = index;
 			button.ariaPressed = selected;
 			button.firstElementChild.textContent = title;
 			subEl.textContent = subtitle;
 			if (result.error) subEl.classList.add("row-error");
 			button.ariaLabel = `${index + 1}. ${title} ${subtitle} - 위치 상세 보기`;
 			button.ariaDescription = `좌표 ${coordText}; 구분 ${country}; ${STATUS_LABELS[status]}`;
-			c2.firstElementChild.textContent = record._lat6 ??= fmtCoord6(record.latStr);
-			c2.lastElementChild.textContent = record._lon6 ??= fmtCoord6(record.lonStr);
+			c2.firstElementChild.textContent = latitudeText(record);
+			c2.lastElementChild.textContent = longitudeText(record);
 			c2.title = coordText;
 			c3.firstElementChild.textContent = country;
 			const statusBadge = c4.firstElementChild;
@@ -3968,7 +3970,7 @@
 						const rowIndex = allDone ? pos : rows[pos], r = records[rowIndex], { result, latStr: lat, lonStr: lon } = r;
 						const country = csvEsc(displayCountry(result));
 						const latC0 = lat.charCodeAt(0), latPrefix = latC0 === 43 || latC0 === 45 ? "'" : "";
-						const addr = result.addr, lat6 = r._lat6 ??= fmtCoord6(lat), lon6 = r._lon6 ??= fmtCoord6(lon);
+						const addr = result.addr, lat6 = latitudeText(r), lon6 = longitudeText(r);
 						const addrCols = addr ? `${csvEsc(addr.sido)},${csvEsc(addr.sigungu)},${csvEsc(addr.eupmyeon)},${csvEsc(addr.tag)}` : ",,,";
 						const line = `${country},${rowIndex + 1},"${latPrefix}${lat}, ${lon}",${addrCols},${csvEsc(result.error || addr.fullAddr)},"${MAP_BUILDERS[0](lat, lon, lat6, lon6)}","${MAP_BUILDERS[1](lat, lon, lat6, lon6)}",${MAP_BUILDERS[2](lat, lon, lat6, lon6)},"${MAP_BUILDERS[3](lat, lon, lat6, lon6)}"`;
 						chunkLines.push(line);
@@ -3998,9 +4000,8 @@
 		}
 		async function handleParse() {
 			if (state.task !== null) return false;
-			const file = state.pendingFile || state.droppedFile;
+			const file = state.pendingFile;
 			if (!file) return showStatus("파일을 선택해 주세요.", "warn");
-			const gen = state.generation;
 			const task = state.task = { status: "parsing", controller: new AbortController(), resume: null };
 			updateUIState();
 			showStatus("좌표 추출 중…");
@@ -4011,7 +4012,7 @@
 			};
 			try {
 				const { records, invalidCount } = await parseFile(file, task.controller.signal);
-				if (state.task !== task || state.generation !== gen) return false;
+				if (state.task !== task) return false;
 				task.controller.signal.throwIfAborted();
 				analysis.textContent = invalidCount ? `${fmt(invalidCount)}개 제외 · 형식·좌표 범위 확인` : "";
 				if (!records.length) return fail("좌표가 없습니다. 형식을 확인하세요.", "warn");
@@ -4026,7 +4027,7 @@
 				showStatus("좌표 추출 완료", invalidCount ? "warn" : "success");
 				return true;
 			} catch (err) {
-				if (state.task !== task || state.generation !== gen) return false;
+				if (state.task !== task) return false;
 				if (err?.name === "AbortError") return fail("파일 분석을 중지했습니다.", "stopped");
 				analysis.textContent = "";
 				if (err instanceof InputError) return fail(err.message, "warn");
@@ -4175,10 +4176,13 @@
 			acceptInputFile(file);
 		});
 		let koreaModulePromise, randomModulePromise;
-		const loadKoreaModule = () => koreaModulePromise ??= import("./korea_boundary.js?v=6").catch(error => { koreaModulePromise = null; throw error; });
-		const loadRandomModule = () => randomModulePromise ??= import("./srg_random.js?v=1").catch(error => { randomModulePromise = null; throw error; });
+		const loadKoreaModule = () => koreaModulePromise ??= import("./korea_boundary.js?v=7").catch(error => { koreaModulePromise = null; throw error; });
+		const loadRandomModule = () => randomModulePromise ??= import("./srg_random.js?v=2").catch(error => { randomModulePromise = null; throw error; });
 		const prepareKorea = value => { void loadKoreaModule().then(m => m.prepareKorea(value)).catch(() => { }); };
 		const GENERATION_LIMIT = 10_000;
+		function checkGenerationLimit(count, message) {
+			if (count >= GENERATION_LIMIT) throw new InputError(message);
+		}
 		const u64Tokens = raw => raw.matchAll(/[^\s,]+/gu).map(match => match[0]);
 		function outputBlob(chunks, includeBom) {
 			const parts = includeBom ? ["\uFEFF", ...chunks] : [...chunks];
@@ -4216,7 +4220,7 @@
 			});
 			const inputCount = ({ value }) => {
 				let count = 0;
-				for (const _ of value.matchAll(/[^\s,]+/gu)) if (++count > GENERATION_LIMIT) break;
+				for (const _ of u64Tokens(value)) if (++count > GENERATION_LIMIT) break;
 				return count;
 			};
 			for (const [button, input] of [[generateNum, num64Input], [generateSupp, suppInput]]) {
@@ -4285,7 +4289,7 @@
 			const parseU64List = (raw, limitMessage, parseU64) => {
 				const values = [];
 				for (const token of u64Tokens(raw)) {
-					if (values.length >= GENERATION_LIMIT) throw new InputError(limitMessage);
+					checkGenerationLimit(values.length, limitMessage);
 					values.push(parseU64(token));
 				}
 				return values;
@@ -4313,7 +4317,7 @@
 				const hasOutput = chunks.length > 0;
 				for (const control of [rngCount, generateNum, generateSupp, autoSupp, runBtn]) control.disabled = busy;
 				outputReady = !busy && hasOutput;
-				useOutput.disabled = !outputReady || state.task !== null;
+				updateUseOutput();
 				saveBtn.disabled = busy || !hasOutput;
 				copyBtn.disabled = saveBtn.disabled || copying;
 			};
@@ -4343,6 +4347,12 @@
 						meta.textContent = `변환 ${phase} · ${fmt(processed)}개${suppCount ? ` (보조 ${fmt(suppCount)}개)` : ""}`;
 					};
 					let lastYieldAt = performance.now(), lastMetaAt = lastYieldAt, cancelled = false, convertedInWorkers = false, parsedWords = null;
+					const reportIfDue = now => {
+						if (now - lastMetaAt >= 150) {
+							updateProgress("처리 중");
+							lastMetaAt = now;
+						}
+					};
 					const limitMessage = `기본 난수 변환은 한 번에 ${fmt(GENERATION_LIMIT)}개까지 가능합니다.`;
 					const appendBlock = block => nextChunks.push(nextChunks.length ? `\n${block}` : block);
 					if (autoSupp.checked && !suppInput.value.trim() && typeof Worker === "function") {
@@ -4352,20 +4362,16 @@
 						if (words.length >= 512) {
 							const controller = activeWorkerController = new AbortController();
 							try {
-								const { convertParallel } = await import("./srg_parallel.js?v=1");
+								const { convertParallel } = await import("./srg_parallel.js?v=2");
 								if (epoch !== outputEpoch || controller.signal.aborted) return;
 								const result = await convertParallel(words, {
-									workers: Math.min(4, navigator.hardwareConcurrency || 2),
+									workers: navigator.hardwareConcurrency || 2,
 									signal: controller.signal,
 									onProgress(done, used) {
 										if (epoch !== outputEpoch) controller.abort();
 										processed = done;
 										suppCount = used;
-										const now = performance.now();
-										if (now - lastMetaAt >= 150) {
-											updateProgress("처리 중");
-											lastMetaAt = now;
-										}
+										reportIfDue(performance.now());
 									},
 								});
 								if (epoch !== outputEpoch) return;
@@ -4389,7 +4395,7 @@
 							let num = item;
 							if (!parsedWords) {
 								invalidInput = num64Input;
-								if (processed >= GENERATION_LIMIT) throw new InputError(limitMessage);
+								checkGenerationLimit(processed, limitMessage);
 								num = parseU64(item);
 								invalidInput = null;
 							}
@@ -4421,7 +4427,7 @@
 									supplied = supplements.next();
 								}
 								used++;
-								step = await conversion.next({ value: supplied.value, bitsRemaining: 64 });
+								step = await conversion.next({ value: supplied.value });
 								if (epoch !== outputEpoch) return;
 							}
 							if (cancelled) {
@@ -4434,10 +4440,7 @@
 							processed++;
 							const now = performance.now();
 							if (now - lastYieldAt >= 12) {
-								if (now - lastMetaAt >= 150) {
-									updateProgress("처리 중");
-									lastMetaAt = now;
-								}
+								reportIfDue(now);
 								await yieldToMain();
 								if (epoch !== outputEpoch) return;
 								lastYieldAt = performance.now();
@@ -4521,7 +4524,7 @@
 				clearInputErrors();
 				setBusy(false);
 			};
-			on(clearBtn, "click", () => (chunks.length || outputContent.textContent ? clearDialog.showModal() : clearOutput()));
+			on(clearBtn, "click", () => (chunks.length ? clearDialog.showModal() : clearOutput()));
 			on(byId("clear-confirm"), "click", () => {
 				clearDialog.close();
 				clearOutput();
@@ -4543,7 +4546,7 @@
 				tab.tabIndex = selected ? 0 : -1;
 			}
 		}
-		function bindTablist(container, attr, [first, second], onSelect, { wrap = false, focusOpt } = {}) {
+		function bindTablist(container, attr, [first, second], onSelect, { wrap = false, focusOpt }) {
 			on(container, "click", event => {
 				const tab = event.target.closest("[role=tab]");
 				if (tab) onSelect(tab.dataset[attr]);
@@ -4653,7 +4656,6 @@
 				lastDetailCount = count;
 				filterCount.textContent = countText;
 				filterCount.hidden = count === 0;
-				filterTrigger.dataset.active = String(count > 0);
 				filterTrigger.ariaLabel = count ? `상세 필터 ${countText}` : "상세 필터";
 				filterTrigger.ariaDescription = count ? `${countText}개의 상세 조건이 적용 중입니다.` : null;
 			}
@@ -4767,8 +4769,8 @@
 			detailContent.hidden = mapLinks.disabled = copyAddress.disabled = true;
 			detailEmpty.hidden = false;
 		}
-		function selectRecord(index, reveal = true, targetRow = null) {
-			const record = state.records[index];
+		function selectRecord(nextRow, reveal) {
+			const index = Number(nextRow.dataset.record), record = state.records[index];
 			if (!record?.result) return;
 			if (record !== selection) {
 				selectedIndex = index;
@@ -4783,31 +4785,24 @@
 				copyAddress.disabled = !addr?.fullAddr;
 				detailEmpty.hidden = true;
 			}
-			const nextRow = targetRow || (selectedRow?.isConnected && Number(selectedRow.dataset.record) === index ? selectedRow : query(`tr[data-record="${index}"]`, resultBody));
 			if (selectedRow && selectedRow !== nextRow && selectedRow.isConnected) {
 				selectedRow.dataset.selected = "false";
 				selectedRow.cells[1].firstElementChild.ariaPressed = "false";
 			}
-			if (nextRow && nextRow.dataset.selected !== "true") {
+			if (nextRow.dataset.selected !== "true") {
 				nextRow.dataset.selected = "true";
 				nextRow.cells[1].firstElementChild.ariaPressed = "true";
 			}
 			selectedRow = nextRow;
 			if (reveal && compactMedia.matches && !detailSheet.open) {
-				detailFocus = nextRow ? nextRow.cells[1].firstElementChild : query(`.location-button[data-record="${index}"]`, resultBody);
+				detailFocus = nextRow.cells[1].firstElementChild;
 				detailSheet.append(detailContent);
 				detailSheet.showModal();
 			}
 		}
-		function syncSelection(matchedRow = null) {
-			const first = resultBody.firstElementChild;
-			if (!first) return resetInspector();
-			const target = matchedRow || first;
-			selectRecord(Number(target.dataset.record), false, target);
-		}
 		on(resultBody, "click", event => {
 			const row = event.target.closest("tr[data-record]");
-			if (row) selectRecord(Number(row.dataset.record), true, row);
+			if (row) selectRecord(row, true);
 		});
 		on(resultBody, "keydown", event => {
 			const k = event.key;
@@ -4819,7 +4814,7 @@
 			const next = k === "Home" ? 0 : k === "End" ? last : Math.max(0, Math.min(last, button.closest("tr").sectionRowIndex + (k === "ArrowDown" ? 1 : -1)));
 			const nextRow = rows[next];
 			nextRow.cells[1].firstElementChild.focus();
-			selectRecord(Number(nextRow.dataset.record), false, nextRow);
+			selectRecord(nextRow, false);
 		});
 		function initSheetDrag() {
 			if (sheetDragInitialized) return;
@@ -4869,7 +4864,7 @@
 					if (!mobileMedia.matches || !isOpen() || !event.isPrimary || event.button !== 0 || event.target.closest("button")) return;
 					event.preventDefault();
 					const offset = parseFloat(getComputedStyle(sheet).translate.split(" ")[1]) || 0;
-					activeDrag?.reset();
+					if (activeDrag && activeDrag.sheet !== sheet) activeDrag.reset();
 					reset();
 					activeDrag = { sheet, id: event.pointerId, x: event.clientX, y: event.clientY, startOffset: offset, offset, reset, finish };
 					sheet.style.translate = `0 ${offset}px`;
