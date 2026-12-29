@@ -25,8 +25,7 @@ impl TryFrom<[f64; 4]> for BoundaryAreaBounds {
     type Error = AppError;
     fn try_from(bounds: [f64; 4]) -> Result<Self> {
         let [west, south, east, north] = bounds;
-        (bounds.into_iter().all(f64::is_finite)
-            && west >= 124.0_f64
+        (west >= 124.0_f64
             && east <= 132.0_f64
             && west < east
             && south >= 32.0_f64
