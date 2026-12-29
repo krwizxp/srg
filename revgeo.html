@@ -4175,8 +4175,8 @@
 			acceptInputFile(file);
 		});
 		let koreaModulePromise, randomModulePromise;
-		const loadKoreaModule = () => koreaModulePromise ??= import("./korea_boundary.js?v=8").catch(error => { koreaModulePromise = null; throw error; });
-		const loadRandomModule = () => randomModulePromise ??= import("./srg_random.js?v=2").catch(error => { randomModulePromise = null; throw error; });
+		const loadKoreaModule = () => koreaModulePromise ??= import("./korea_boundary.js?v=9").catch(error => { koreaModulePromise = null; throw error; });
+		const loadRandomModule = () => randomModulePromise ??= import("./srg_random.js?v=3").catch(error => { randomModulePromise = null; throw error; });
 		const prepareKorea = value => { void loadKoreaModule().then(m => m.prepareKorea(value)).catch(() => { }); };
 		const GENERATION_LIMIT = 10_000;
 		function checkGenerationLimit(count, message) {
@@ -4361,7 +4361,7 @@
 						if (words.length >= 512) {
 							const controller = activeWorkerController = new AbortController();
 							try {
-								const { convertParallel } = await import("./srg_parallel.js?v=3");
+								const { convertParallel } = await import("./srg_parallel.js?v=4");
 								if (epoch !== outputEpoch || controller.signal.aborted) return;
 								const result = await convertParallel(words, {
 									workers: navigator.hardwareConcurrency || 2,

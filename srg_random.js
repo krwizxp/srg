@@ -45,14 +45,13 @@ function parseU64(raw) {
 const bitsView = new DataView(new ArrayBuffer(8));
 const bytesView = new Uint8Array(bitsView.buffer);
 function affineF64(ratio, scale, scalePower, offset, offsetPower, addend) {
+	if (ratio === 0) return addend;
 	bitsView.setFloat64(0, ratio);
 	const bits = bitsView.getBigUint64(0);
 	const exponent = Number((bits >> 52n) & 2047n);
-	let significand = bits & 0xfffffffffffffn;
-	if (exponent) significand |= 0x10000000000000n;
+	const significand = (bits & 0xfffffffffffffn) | 0x10000000000000n;
 	const product = scale * significand;
-	if (!product) return addend;
-	const productPower = scalePower + (exponent ? exponent - 1075 : -1074);
+	const productPower = scalePower + exponent - 1075;
 	const offsetShift = offsetPower - productPower;
 	const value = Number(product + (offset << BigInt(offsetShift))) * 2 ** productPower;
 	if (!Number.isFinite(value) || Math.abs(value) < 2 ** -1022) throw new RangeError("좌표값이 normal finite f64 범위를 벗어났습니다.");
@@ -175,11 +174,10 @@ function fillFixedCoordinates(num, data) {
 	data.galaxyX = (data.portalX + 0x7ff) & 0xfff;
 	data.galaxyY = (data.portalY + 0x7f) & 0xff;
 	data.galaxyZ = (data.portalZ + 0x7ff) & 0xfff;
+	return portalBits;
 }
-function finishNmsGlyphs(num, data) {
-	bitsView.setBigUint64(0, num, false);
-	const portalBits = bitsView.getUint32(3, false);
-	let glyphs = GLYPHS[data.planet & 0xf];
+function finishNmsGlyphs(portalBits, data) {
+	let glyphs = GLYPHS[data.planet];
 	for (let shift = 8; shift >= 0; shift -= 4) glyphs += GLYPHS[(data.system >> shift) & 0xf];
 	for (let shift = 28; shift >= 0; shift -= 4) glyphs += GLYPHS[(portalBits >>> shift) & 0xf];
 	data.glyphs = glyphs;
@@ -189,7 +187,7 @@ async function* convertNumber(num, sampleKorea) {
 		number: num, lotto: { values: null }, lotto7: { values: null }, euroMain: { values: null }, euroLucky: { values: null },
 		pin: 0, password: [], hangul: [], planet: 0, system: 0,
 	};
-	fillFixedCoordinates(num, data);
+	const portalBits = fillFixedCoordinates(num, data);
 	const sampler = sampleKorea(num);
 	let korea = await sampler.next();
 	try {
@@ -204,7 +202,7 @@ async function* convertNumber(num, sampleKorea) {
 			if (!korea.done) korea = await sampler.next({ value: supp.value, bitsRemaining: 64 });
 		}
 		data.korea = korea.value;
-		finishNmsGlyphs(num, data);
+		finishNmsGlyphs(portalBits, data);
 		return data;
 	} finally {
 		if (!korea.done) await sampler.return();

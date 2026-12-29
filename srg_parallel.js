@@ -21,7 +21,7 @@ export async function convertParallel(values, { workers = MAX_WORKERS, onProgres
     const blocks = new Array(values.length);
     let completed = 0, supplementalReads = 0, nextStart = 0, finishedWorkers = 0;
     let settled = false, succeeded = false, rejectPending;
-    const abort = () => rejectPending?.(new DOMException("작업이 중단됐습니다.", "AbortError"));
+    const abort = () => rejectPending(new DOMException("작업이 중단됐습니다.", "AbortError"));
     try {
         const result = await new Promise((resolve, reject) => {
             rejectPending = error => {
@@ -43,14 +43,14 @@ export async function convertParallel(values, { workers = MAX_WORKERS, onProgres
                 worker.postMessage({ runId, start, values: values.slice(start, nextStart) });
             };
             try {
-                for (let i = 0; i < count; i++) pool.push(idleWorkers.pop() || new Worker(new URL("./srg_worker.js?v=4", import.meta.url), { type: "module" }));
+                for (let i = 0; i < count; i++) pool.push(idleWorkers.pop() || new Worker(new URL("./srg_worker.js?v=5", import.meta.url), { type: "module" }));
                 for (const worker of pool) {
                     worker.onerror = event => rejectPending(new Error(event.message || "Web Worker 실행 오류"));
                     worker.onmessageerror = () => rejectPending(new Error("Web Worker 결과 해석 오류"));
                     worker.onmessage = ({ data }) => {
                         if (settled || data?.runId !== runId) return;
-                        if (typeof data?.error === "string") return rejectPending(new Error(data.error));
-                        if (!Array.isArray(data?.blocks) || !data.blocks.length) return rejectPending(new Error("Web Worker 응답 형식 오류"));
+                        if (typeof data.error === "string") return rejectPending(new Error(data.error));
+                        if (!Array.isArray(data.blocks) || !data.blocks.length) return rejectPending(new Error("Web Worker 응답 형식 오류"));
                         for (let i = 0; i < data.blocks.length; i++) blocks[data.start + i] = data.blocks[i];
                         completed += data.blocks.length;
                         supplementalReads += data.supplements;

@@ -212,7 +212,7 @@ const f64 = (view, offset) => view.getFloat64(offset, true);
 const u32s = (view, offset, count) => Array.from({ length: count }, (_, i) => view.getUint32(offset + i * 4, true));
 const requireBoundary = inflateRequire;
 const isU64 = value => typeof value === "bigint" && value >= 0n && value <= MAX_U64;
-const inBounds = (lat, lon, { west, south, east, north }) => Number.isFinite(lat) && Number.isFinite(lon) && lon >= west && lon <= east && lat >= south && lat <= north;
+const inBounds = (lat, lon, { west, south, east, north }) => lon >= west && lon <= east && lat >= south && lat <= north;
 function productError(a, b, product) {
     const splitA = 134217729 * a;
     const ah = splitA - (splitA - a), al = a - ah;
@@ -445,7 +445,8 @@ async function loadBoundary() {
         requireBoundary(headerSize === 128 && tileCount === columns * rows && polygons > 0 && rings >= polygons && vertices >= rings * 4 && vertices <= 20000000 && [1, 2, 4, 8, 16, 32, 64, 128, 256].includes(scale) && bytes.subarray(96, 128).toHex() === SOURCE_SHA256, "대한민국 경계 루트 인덱스 오류");
         const gridWest = f64(data, 48), gridSouth = f64(data, 56);
         const west = f64(data, 64), south = f64(data, 72), east = f64(data, 80), north = f64(data, 88);
-        requireBoundary(west >= 124 && east <= 132 && west < east && south >= 32 && north <= 40 && south < north && gridWest === Math.floor(west * scale) / scale && gridSouth === Math.floor(south * scale) / scale && columns === Math.ceil(east * scale) - Math.floor(west * scale) && rows === Math.ceil(north * scale) - Math.floor(south * scale), "대한민국 경계 격자 범위 오류");
+        const westCell = Math.floor(west * scale), southCell = Math.floor(south * scale);
+        requireBoundary(west >= 124 && east <= 132 && west < east && south >= 32 && north <= 40 && south < north && gridWest === westCell / scale && gridSouth === southCell / scale && columns === Math.ceil(east * scale) - westCell && rows === Math.ceil(north * scale) - southCell, "대한민국 경계 격자 범위 오류");
         const southArea = areaOrLatitudeStep(south), northArea = areaOrLatitudeStep(north);
         const partOffset = 128 + tileCount * 12;
         const pagePart = partCount <= 256 ? new Uint8Array(pageCount) : new Uint16Array(pageCount);
@@ -514,7 +515,7 @@ async function loadPage(boundary, tile, pageNumber) {
             let previous = south;
             for (let index = 0; index < count; index++) {
                 const value = f64(data, 32 + index * 8);
-                requireBoundary(Number.isFinite(value) && value > previous && value <= north, "대한민국 경계 패리티 이벤트 범위 오류");
+                requireBoundary(value > previous && value <= north, "대한민국 경계 패리티 이벤트 범위 오류");
                 previous = value;
             }
             return { tile, kind, count, base: fieldA, data };

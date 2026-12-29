@@ -435,8 +435,7 @@ impl BoundaryIndex {
                     .0
                 {
                     let val = f64::from_le_bytes(*chunk);
-                    (val.is_finite() && val > prev && val <= north)
-                        .ok_or("대한민국 경계 교차 범위 오류")?;
+                    (val > prev && val <= north).ok_or("대한민국 경계 교차 범위 오류")?;
                     endpoints.push(val);
                     prev = val;
                 }
@@ -596,9 +595,7 @@ impl TryFrom<(&[u8], usize)> for BoundaryIndex {
             grid_west + f64::from(cols) / divisor,
             grid_south + f64::from(rows) / divisor,
         );
-        (grid_west.is_finite()
-            && grid_south.is_finite()
-            && (grid_west * divisor).fract() == 0.0_f64
+        ((grid_west * divisor).fract() == 0.0_f64
             && (grid_south * divisor).fract() == 0.0_f64
             && grid_west <= west
             && west < grid_west + inv_divisor
@@ -611,7 +608,7 @@ impl TryFrom<(&[u8], usize)> for BoundaryIndex {
             .ok_or("대한민국 경계 타일 범위 오류")?;
         let mut source_hash = [0_u8; 32];
         source_hash.copy_from_slice(bytes.get(96..128).ok_or("대한민국 경계 원본 식별자 오류")?);
-        let (mut next_page, mut next_ord) = (0_usize, 0_u16);
+        let mut next_page = 0_usize;
         let tile_end = HEADER_SIZE.strict_add(tile_cnt.div_ceil(4));
         let part_start = bytes
             .len()
@@ -646,9 +643,10 @@ impl TryFrom<(&[u8], usize)> for BoundaryIndex {
                 0 => TILE_OUTSIDE,
                 1 => TILE_INSIDE,
                 _ => {
-                    (next_ord < TILE_OUTSIDE).ok_or("대한민국 세부 격자 개수 오류")?;
-                    let ord = next_ord;
-                    next_ord = next_ord.strict_add(1);
+                    let ord = u16::try_from(mixed_tiles.len())
+                        .ok()
+                        .filter(|&n| n < TILE_OUTSIDE)
+                        .ok_or("대한민국 세부 격자 개수 오류")?;
                     mixed_tiles.push(MixedTile {
                         count: cnt_u32,
                         first: first_u32,
