@@ -376,7 +376,7 @@ function unpackBootstrap(compact) {
     for (let tile = 0; tile < tileCount; tile++) {
         const state = tileState(tile);
         const count = state === 2 ? compact[cursor++] : 0;
-        requireBoundary((count > 0) === (state === 2) && nextPage + count <= pageCount, "대한민국 경계 타일 인덱스 오류");
+        if (state === 2) requireBoundary(count > 0 && nextPage + count <= pageCount, "대한민국 경계 타일 인덱스 오류");
         const entry = 128 + tile * 12;
         data.setUint32(entry, state, true);
         data.setUint32(entry + 4, nextPage, true);
@@ -453,9 +453,10 @@ async function loadBoundary() {
         let nextPage = 0;
         for (let number = 0; number < partCount; number++) {
             const [first, count, size, reserved] = u32s(data, partOffset + number * 48, 4);
-            requireBoundary(first === nextPage && count > 0 && first + count <= pageCount && reserved === 0 && size > 64 + count * 12 && size <= MAX_PART_BYTES, "대한민국 경계 조각 인덱스 오류");
-            pagePart.fill(number, nextPage, nextPage + count);
-            nextPage += count;
+            const end = first + count;
+            requireBoundary(first === nextPage && count > 0 && end <= pageCount && reserved === 0 && size > 64 + count * 12 && size <= MAX_PART_BYTES, "대한민국 경계 조각 인덱스 오류");
+            pagePart.fill(number, nextPage, end);
+            nextPage = end;
         }
         requireBoundary(nextPage === pageCount, "대한민국 경계 조각 페이지 누락");
         return { bytes, data, west, south, east, north, gridWest, gridSouth, scale, columns, rows, tileIndex, tileCount, partOffset, pageCount, pagePart, southArea, northArea, polygons, rings, vertices, atlas: null, atlasRequested: false };

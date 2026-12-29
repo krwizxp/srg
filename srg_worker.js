@@ -1,5 +1,5 @@
-import { convertNumber, formatOutput } from "./srg_random.js?v=3";
-import { sampleKorea } from "./korea_boundary.js?v=9";
+import { convertNumber, formatOutput } from "./srg_random.js?v=4";
+import { sampleKorea } from "./korea_boundary.js?v=10";
 self.onmessage = async ({ data }) => {
     try {
         const { runId, start, values } = data;

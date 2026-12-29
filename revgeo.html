@@ -1054,7 +1054,7 @@
 			}
 		}
 		.note[role=alert],
-		.result-state[data-error=true],
+		.result-state[data-status=failed],
 		.status.err,
 		.row-error {
 			color: var(--danger)
@@ -2493,7 +2493,7 @@
 							<p dir="auto" id="detail-tag"></p>
 						</div>
 						<p dir="ltr" id="detail-coordinates"></p>
-						<button class="map-btn button open-map" id="detail-map-links" popovertarget="map-popover"
+						<button class="button open-map" id="detail-map-links" popovertarget="map-popover"
 							popovertargetaction="show" type="button"><svg aria-hidden="true" viewbox="0 0 24 24">
 								<path d="m3 5 6-3 6 3 6-3v17l-6 3-6-3-6 3Z" />
 								<path d="M9 2v17m6-14v17" />
@@ -2814,12 +2814,9 @@
 		const latitudeText = r => r._lat6 ??= fmtCoord6(r.latStr);
 		const longitudeText = r => r._lon6 ??= fmtCoord6(r.lonStr);
 		on(mapPopover, "beforetoggle", (e) => {
-			if (e.newState !== "open") return;
-			const btn = e.source;
-			if (!btn?.matches("button.map-btn")) return;
-			const r = state.records[Number(btn.dataset.idx)];
-			const { latStr: lat, lonStr: lon } = r;
-			const lat6 = latitudeText(r), lon6 = longitudeText(r);
+			if (e.newState !== "open" || e.source !== mapLinks || !selection) return;
+			const { latStr: lat, lonStr: lon } = selection;
+			const lat6 = latitudeText(selection), lon6 = longitudeText(selection);
 			for (let i = 0; i < MAP_BUILDERS.length; i++)
 				mapAnchors[i].href = MAP_BUILDERS[i](lat, lon, lat6, lon6);
 		});
@@ -2932,8 +2929,7 @@
 				const v = norm(DETAIL_FILTERS[i].value);
 				if (v) fieldChecks.push(i + 1, v);
 			}
-			const hasTextFields = fieldChecks.length > 0;
-			return filterStatus === "all" && !countryKey && !queryVal && !hasTextFields ? null : { status: filterStatus, countryKey, fieldChecks, hasTextFields, query: queryVal, queryIsOr };
+			return filterStatus === "all" && !countryKey && !queryVal && !fieldChecks.length ? null : { status: filterStatus, countryKey, fieldChecks, query: queryVal, queryIsOr };
 		}
 		let filterState = readFilters();
 		function resetCountryFilter() {
@@ -2952,12 +2948,10 @@
 			if (!r.result) return false;
 			if (!f) return true;
 			if ((f.status !== "all" && r._status !== f.status) || (f.countryKey && r._countryKey !== f.countryKey)) return false;
-			if (!f.hasTextFields && !f.query) return true;
+			if (!f.fieldChecks.length && !f.query) return true;
 			const res = r.result, addr = res.addr;
 			const fields = r._search ??= [res.countryCode || "", addr ? norm(addr.sido) : "", addr ? norm(addr.sigungu) : "", addr ? norm(addr.eupmyeon) : "", addr ? norm(addr.tag) : "", norm(res.error || addr?.fullAddr), null];
-			if (f.hasTextFields) {
-				for (let i = 0; i < f.fieldChecks.length; i += 2) if (!fields[f.fieldChecks[i]].includes(f.fieldChecks[i + 1])) return false;
-			}
+			for (let i = 0; i < f.fieldChecks.length; i += 2) if (!fields[f.fieldChecks[i]].includes(f.fieldChecks[i + 1])) return false;
 			const q = f.query;
 			if (!q) return true;
 			const hay = fields[6] ??= `${fields[5]}\u0000${fields[0]}\u0000${norm(displayCountry(res))}\u0000${fields[4]}\u0000${fields[3]}\u0000${fields[2]}\u0000${fields[1]}\u0000${r.latStr},${r.lonStr}`;
@@ -2976,7 +2970,7 @@
 			pageNav.hidden = visibleCount === 0;
 			pagePrev.disabled = state.page === 0;
 			pageNext.disabled = state.page + 1 >= pageCount;
-			const start = state.page * pageSize, shown = Math.min(pageSize, Math.max(0, visibleCount - start));
+			const start = state.page * pageSize, shown = Math.min(pageSize, visibleCount - start);
 			resultsCount.textContent = `${fmt(shown)} / ${fmt(visibleCount)}개 표시`;
 			const key = `${state.page}:${pageCount}`;
 			if (pageNav.hidden && (numberFocus || edgeFocus)) byId("results-title").focus(NO_SCROLL);
@@ -3052,7 +3046,7 @@
 			tableWrap.classList.add("has-results");
 			if (visibleIndex < 0) return;
 			const start = updatePages(state.visibleIndices.length);
-			if (visibleIndex < start || visibleIndex >= start + pageSize) return;
+			if (visibleIndex >= start + pageSize) return;
 			if (resultBody.children.length !== (visibleIndex - start)) return queuePage();
 			const row = createRow(state.records[index], index);
 			resultBody.append(row);
@@ -3147,7 +3141,7 @@
 		function updateUIState() {
 			const active = document.activeElement, ownedFocus = UI_CONTROLS.includes(active);
 			const s = statusRow.dataset.state = state.status, isBusy = state.task !== null;
-			if (s === "idle" && elapsedTimer) stopElapsed();
+			if (s === "idle") stopElapsed();
 			progressIndicator.hidden = !isBusy;
 			percentText.hidden = s === "parsing";
 			if (s === "parsing") progressBar.removeAttribute("value");
@@ -3196,7 +3190,7 @@
 			Object.assign(renderCache, { total, processed, fail, noAddress });
 			if (totalChanged) {
 				countTotal.textContent = summaryTotal.textContent = coordsCount.textContent = fmt(total);
-				coordsPanel.dataset.empty = total === 0;
+				coordsPanel.dataset.empty = "false";
 				setCoordsExpanded(false);
 			}
 			if (doneChanged || failChanged || noAddressChanged) countSuccess.textContent = summarySuccess.textContent = fmt(processed - fail - noAddress);
@@ -3758,7 +3752,7 @@
 					lastStatusAt = now;
 					paintStatus("조회 중…", "info");
 					const pct = progressPercent();
-					const bucket = total <= 10 || pct === 100 ? pct : Math.floor(pct / 10) * 10;
+					const bucket = total <= 10 ? pct : Math.floor(pct / 10) * 10;
 					if (bucket !== srStatus.progressBucket || state.processed === total) {
 						srStatus.progressBucket = bucket;
 						announceStatus(`진행 ${pct}%`);
@@ -3853,7 +3847,6 @@
 							if (cacheBatch.length >= 8) await flushCache();
 						}
 					} catch (err) {
-						if (signal.aborted && err?.name === "AbortError") break;
 						if (!isCurrent()) break;
 						if (!navigator.onLine) {
 							await pauseTask(task, '네트워크 연결이 끊겼습니다. 연결 후 "재개"를 눌러주세요.', "warn");
@@ -3921,7 +3914,6 @@
 			c2.title = coordText;
 			c3.firstElementChild.textContent = country;
 			const statusBadge = c4.firstElementChild;
-			statusBadge.dataset.error = !!result.error;
 			if (status !== "done") statusBadge.dataset.status = status;
 			statusBadge.textContent = status === "failed" ? "! 실패" : status === "done" ? "✓ 주소 확인" : "주소 없음";
 			return tr;
@@ -4090,9 +4082,8 @@
 			"--start": async () => {
 				if (location.protocol !== "https:" && location.protocol !== "http:")
 					return showStatus("Nominatim 요청 출처 식별을 위해 file:// 대신 HTTP(S)로 연 뒤 조회해 주세요.", "warn");
-				const count = state.records.length;
-				if (count > CONFIG.BULK_CONFIRM_THRESHOLD && !state.bulkConfirmed) {
-					byId("bulk-description").textContent = `${fmt(count)}개 좌표 조회`;
+				if (!state.bulkConfirmed) {
+					byId("bulk-description").textContent = `${fmt(state.records.length)}개 좌표 조회`;
 					state.bulkConfirmed = await new Promise(resolve => {
 						bulkDialog.returnValue = "";
 						on(bulkDialog, "close", () => resolve(bulkDialog.returnValue === "confirm"), { once: true });
@@ -4136,8 +4127,7 @@
 			"--export": handleExport,
 			"--filter-clear": () => {
 				for (const input of queryAll("input, select", filterControls)) input.value = "";
-				setStatusFilter("all", false);
-				scheduleFilter();
+				setStatusFilter("all");
 			},
 			"--page-prev": () => shiftPage(-1),
 			"--page-next": () => shiftPage(1),
@@ -4175,8 +4165,8 @@
 			acceptInputFile(file);
 		});
 		let koreaModulePromise, randomModulePromise;
-		const loadKoreaModule = () => koreaModulePromise ??= import("./korea_boundary.js?v=9").catch(error => { koreaModulePromise = null; throw error; });
-		const loadRandomModule = () => randomModulePromise ??= import("./srg_random.js?v=3").catch(error => { randomModulePromise = null; throw error; });
+		const loadKoreaModule = () => koreaModulePromise ??= import("./korea_boundary.js?v=10").catch(error => { koreaModulePromise = null; throw error; });
+		const loadRandomModule = () => randomModulePromise ??= import("./srg_random.js?v=4").catch(error => { randomModulePromise = null; throw error; });
 		const prepareKorea = value => { void loadKoreaModule().then(m => m.prepareKorea(value)).catch(() => { }); };
 		const GENERATION_LIMIT = 10_000;
 		function checkGenerationLimit(count, message) {
@@ -4361,7 +4351,7 @@
 						if (words.length >= 512) {
 							const controller = activeWorkerController = new AbortController();
 							try {
-								const { convertParallel } = await import("./srg_parallel.js?v=4");
+								const { convertParallel } = await import("./srg_parallel.js?v=5");
 								if (epoch !== outputEpoch || controller.signal.aborted) return;
 								const result = await convertParallel(words, {
 									workers: navigator.hardwareConcurrency || 2,
@@ -4638,10 +4628,10 @@
 			for (const item of steps) item.ariaCurrent = item.dataset.step === step ? "step" : null;
 			stepLabel.textContent = step === "lookup" ? "2/3 · 주소 조회" : step === "results" ? "3/3 · 결과 확인" : "1/3 · 데이터 입력";
 		}
-		function setStatusFilter(status, apply = true) {
+		function setStatusFilter(status) {
 			filterStatus = status;
 			for (const button of statusButtons) button.ariaPressed = button.dataset.status === status;
-			if (apply) scheduleFilter();
+			scheduleFilter();
 		}
 		on(statusButtons[0].parentElement, "click", event => {
 			const button = event.target.closest("[data-status]");
@@ -4779,7 +4769,6 @@
 				mapPopover.hidePopover();
 				const vals = [resultTitle(record.result), addr?.eupmyeon || "", error || addr?.fullAddr || "주소 정보가 없습니다.", addr?.sido || "—", addr?.sigungu || "—", addr?.eupmyeon || "—", addr?.tag || "—", `${record.latStr}, ${record.lonStr}`];
 				(selectRecord.els ??= ["detail-title", "detail-town", "detail-full", "detail-province", "detail-district", "detail-town2", "detail-tag", "detail-coordinates"].map(byId)).forEach((el, i) => el.textContent = vals[i]);
-				mapLinks.dataset.idx = index;
 				mapLinks.disabled = detailContent.hidden = false;
 				copyAddress.disabled = !addr?.fullAddr;
 				detailEmpty.hidden = true;

@@ -257,10 +257,11 @@ impl BoundaryIndex {
                         (offset > 0).ok_or("대한민국 경계 교차 블록 누락")?;
                         let (&[first_lon, first_lat], rest) =
                             vertices.split_first().ok_or("대한민국 경계 정점 누락")?;
-                        let &[_, last_lat] = vertices.last().ok_or("대한민국 경계 정점 누락")?;
+                        let mut last_lat = first_lat;
                         let (mut min_lon, mut max_lon, mut min_lat, mut max_lat) =
                             (first_lon, first_lon, first_lat, first_lat);
                         for &[lon, lat] in rest {
+                            last_lat = lat;
                             min_lon = min_lon.min(lon);
                             max_lon = max_lon.max(lon);
                             min_lat = min_lat.min(lat);
@@ -625,24 +626,23 @@ impl TryFrom<(&[u8], usize)> for BoundaryIndex {
         }
         for tn in 0..tile_cnt {
             let st_u32 = (or_abort(states.get(tn >> 2_u32)) >> (tn & 3).strict_mul(2)) & 3;
-            let first_u32 = u32::try_from(next_page)
-                .ok()
-                .ok_or("대한민국 경계 타일 인덱스 오류")?;
-            let cnt_u32 = if st_u32 == 2 {
-                u32::from(*counts.next().ok_or("대한민국 경계 타일 인덱스 오류")?)
-            } else {
-                0
-            };
-            let cnt = cnt_u32 as usize;
-            (st_u32 <= 2 && (st_u32 != 2 || cnt > 0)).ok_or("대한민국 경계 타일 인덱스 오류")?;
-            next_page = next_page
-                .checked_add(cnt)
-                .filter(|&np| np <= page_cnt)
-                .ok_or("대한민국 경계 블록 개수 오류")?;
             tile_states.push(match st_u32 {
                 0 => TILE_OUTSIDE,
                 1 => TILE_INSIDE,
-                _ => {
+                2 => {
+                    let first_u32 = u32::try_from(next_page)
+                        .ok()
+                        .ok_or("대한민국 경계 타일 인덱스 오류")?;
+                    let cnt_u32 = u32::from(
+                        *counts
+                            .next()
+                            .filter(|&&count| count != 0)
+                            .ok_or("대한민국 경계 타일 인덱스 오류")?,
+                    );
+                    next_page = next_page
+                        .checked_add(cnt_u32 as usize)
+                        .filter(|&np| np <= page_cnt)
+                        .ok_or("대한민국 경계 블록 개수 오류")?;
                     let ord = u16::try_from(mixed_tiles.len())
                         .ok()
                         .filter(|&n| n < TILE_OUTSIDE)
@@ -654,6 +654,7 @@ impl TryFrom<(&[u8], usize)> for BoundaryIndex {
                     });
                     ord
                 }
+                _ => return Err("대한민국 경계 타일 인덱스 오류".into()),
             });
         }
         (next_page == page_cnt).ok_or("대한민국 경계 타일 블록 개수 오류")?;
@@ -689,7 +690,6 @@ impl TryFrom<(&[u8], usize)> for BoundaryIndex {
         let (atlas_mixed, state_bytes) = (read_count(ATLAS_DATA, 16)?, read_count(ATLAS_DATA, 88)?);
         (read_count(ATLAS_DATA, 8)? == 96
             && read_count(ATLAS_DATA, 12)? == 16
-            && atlas_mixed > 0
             && atlas_mixed == mixed_tiles.len()
             && tile_cnt <= usize::from(u16::MAX).strict_add(1)
             && read_count(ATLAS_DATA, 20)? == tile_cnt

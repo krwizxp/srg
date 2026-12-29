@@ -71,13 +71,14 @@ function binomial(total, choose) {
 function unrankCombination(rank, maximum, count) {
 	const out = new Array(count);
 	let upper = maximum - 1;
-	for (let choose = count; choose > 0; choose--) {
+	for (let choose = count; choose > 1; choose--) {
 		let combinations;
 		while ((combinations = BINOMIAL_VALUES[upper * 8 + choose]) > rank) upper--;
 		rank -= combinations;
 		out[choose - 1] = upper + 1;
 		upper--;
 	}
+	out[0] = rank + 1;
 	return out;
 }
 function multiplyUpper32(left, right) {
@@ -92,14 +93,12 @@ function mixWord(value, salt) {
 	let upper = bitsView.getUint32(0), lower = bitsView.getUint32(4);
 	lower ^= (lower >>> 30) | (upper << 2);
 	upper ^= upper >>> 30;
-	let productUpper = Math.imul(upper, 0x1ce4e5b9) + Math.imul(lower, 0xbf58476d) + multiplyUpper32(lower, 0x1ce4e5b9);
+	upper = Math.imul(upper, 0x1ce4e5b9) + Math.imul(lower, 0xbf58476d) + multiplyUpper32(lower, 0x1ce4e5b9);
 	lower = Math.imul(lower, 0x1ce4e5b9);
-	upper = productUpper >>> 0;
 	lower ^= (lower >>> 27) | (upper << 5);
 	upper ^= upper >>> 27;
-	productUpper = Math.imul(upper, 0x133111eb) + Math.imul(lower, 0x94d049bb) + multiplyUpper32(lower, 0x133111eb);
+	upper = Math.imul(upper, 0x133111eb) + Math.imul(lower, 0x94d049bb) + multiplyUpper32(lower, 0x133111eb);
 	lower = Math.imul(lower, 0x133111eb);
-	upper = productUpper >>> 0;
 	lower ^= (lower >>> 31) | (upper << 1);
 	upper ^= upper >>> 31;
 	return (BigInt(upper >>> 0) << 32n) | BigInt(lower >>> 0);

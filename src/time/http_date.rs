@@ -103,6 +103,10 @@ impl FromStr for HttpDate {
         let mut year = parse_u32_digits(year_tok).ok_or(num_err)?.cast_signed();
         let (hour, minute, second) = parse_hms(time_tok)
             .ok_or("HTTP Date 파싱 실패: 시간 형식이 올바르지 않습니다 (HH:MM:SS)")?;
+        let sec_of_day = hour
+            .strict_mul(3_600)
+            .strict_add(minute.strict_mul(60))
+            .strict_add(second);
         if matches!(format, HttpDateFormat::Rfc850) {
             let (day_i64, cur_sec) = match SystemTime::now().duration_since(UNIX_EPOCH) {
                 Ok(dur) => (
@@ -131,11 +135,7 @@ impl FromStr for HttpDate {
                 i32::try_from(day_i64).map_err(|src| AppError::context(ERR_LOCAL_YEAR, src))?,
             );
             year = cur_year.div_euclid(100).strict_mul(100).strict_add(year);
-            let sec_of_day = u64::from(hour)
-                .strict_mul(3_600)
-                .strict_add(u64::from(minute).strict_mul(60))
-                .strict_add(u64::from(second));
-            if (year, mon_num, day, sec_of_day)
+            if (year, mon_num, day, u64::from(sec_of_day))
                 > (cur_year.strict_add(50), cur_month, cur_day, cur_sec)
             {
                 year = year.strict_sub(100);
@@ -166,11 +166,7 @@ impl FromStr for HttpDate {
         let days = era.strict_mul(146_097).strict_add(doe).strict_sub(719_468);
         (days.strict_add(4).rem_euclid(7) == i64::try_from(weekday).unwrap_or(-1))
             .ok_or("HTTP Date 파싱 실패: 요일이 날짜와 일치하지 않습니다.")?;
-        let ts_secs = days
-            .strict_mul(86_400)
-            .strict_add(i64::from(hour).strict_mul(3_600))
-            .strict_add(i64::from(minute).strict_mul(60))
-            .strict_add(i64::from(second));
+        let ts_secs = days.strict_mul(86_400).strict_add(i64::from(sec_of_day));
         let dur = Duration::from_secs(ts_secs.unsigned_abs());
         let ts = if ts_secs >= 0 {
             UNIX_EPOCH.checked_add(dur)
@@ -210,7 +206,7 @@ impl FromStr for ParsedServer {
                     )
                 });
         (!has_path).ok_or("서버 주소에는 path/query/fragment를 사용할 수 없습니다.")?;
-        (!after_scheme.is_empty() && !invalid_char).ok_or(ERR_HOST)?;
+        (!invalid_char).ok_or(ERR_HOST)?;
         let (host_part, explicit_port, bracketed) =
             if let Some(bracketed_host) = after_scheme.strip_prefix('[') {
                 let (host_part, rem) = bracketed_host.split_once(']').ok_or(ERR_HOST)?;

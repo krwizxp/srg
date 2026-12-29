@@ -43,7 +43,7 @@ export async function convertParallel(values, { workers = MAX_WORKERS, onProgres
                 worker.postMessage({ runId, start, values: values.slice(start, nextStart) });
             };
             try {
-                for (let i = 0; i < count; i++) pool.push(idleWorkers.pop() || new Worker(new URL("./srg_worker.js?v=5", import.meta.url), { type: "module" }));
+                for (let i = 0; i < count; i++) pool.push(idleWorkers.pop() || new Worker(new URL("./srg_worker.js?v=6", import.meta.url), { type: "module" }));
                 for (const worker of pool) {
                     worker.onerror = event => rejectPending(new Error(event.message || "Web Worker 실행 오류"));
                     worker.onmessageerror = () => rejectPending(new Error("Web Worker 결과 해석 오류"));
@@ -72,11 +72,11 @@ export async function convertParallel(values, { workers = MAX_WORKERS, onProgres
     } finally {
         if (signal) signal.removeEventListener("abort", abort);
         for (const worker of pool) {
-            worker.onmessage = worker.onerror = worker.onmessageerror = null;
-            if (succeeded && !signal?.aborted && idleWorkers.length < MAX_WORKERS) {
-                worker.onerror = worker.onmessageerror = discardIdleWorker;
-                idleWorkers.push(worker);
-            } else worker.terminate();
+            const reuse = succeeded && !signal?.aborted && idleWorkers.length < MAX_WORKERS;
+            worker.onmessage = null;
+            worker.onerror = worker.onmessageerror = reuse ? discardIdleWorker : null;
+            if (reuse) idleWorkers.push(worker);
+            else worker.terminate();
         }
     }
 }
