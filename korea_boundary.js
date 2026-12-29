@@ -210,10 +210,9 @@ const ECCENTRICITY_SQUARED = 0.006694380022900787;
 const u32 = (view, offset) => view.getUint32(offset, true);
 const f64 = (view, offset) => view.getFloat64(offset, true);
 const u32s = (view, offset, count) => Array.from({ length: count }, (_, i) => view.getUint32(offset + i * 4, true));
-const f64s = (view, offset, count) => Array.from({ length: count }, (_, i) => view.getFloat64(offset + i * 8, true));
 const requireBoundary = inflateRequire;
 const isU64 = value => typeof value === "bigint" && value >= 0n && value <= MAX_U64;
-const inBounds = (lat, lon, [west, south, east, north]) => Number.isFinite(lat) && Number.isFinite(lon) && lon >= west && lon <= east && lat >= south && lat <= north;
+const inBounds = (lat, lon, { west, south, east, north }) => Number.isFinite(lat) && Number.isFinite(lon) && lon >= west && lon <= east && lat >= south && lat <= north;
 function productError(a, b, product) {
     const splitA = 134217729 * a;
     const ah = splitA - (splitA - a), al = a - ah;
@@ -260,7 +259,7 @@ function areaOrLatitudeStep(latitude, target) {
     return (area - target) / (DEGREES * cosine / (denominator * denominator));
 }
 function candidate([verticalWord, horizontalWord], boundary) {
-    const [west, south, east, north] = boundary.bounds;
+    const { west, south, east, north } = boundary;
     const vertical = (verticalWord + 0.5) / 4294967296;
     const horizontal = (horizontalWord + 0.5) / 4294967296;
     const target = boundary.southArea + vertical * (boundary.northArea - boundary.southArea);
@@ -444,9 +443,9 @@ async function loadBoundary() {
         const data = new DataView(bytes.buffer);
         const [headerSize, tileCount, partCount, pageCount, polygons, rings, vertices, columns, rows, scale] = u32s(data, 8, 10);
         requireBoundary(headerSize === 128 && tileCount === columns * rows && polygons > 0 && rings >= polygons && vertices >= rings * 4 && vertices <= 20000000 && [1, 2, 4, 8, 16, 32, 64, 128, 256].includes(scale) && bytes.subarray(96, 128).toHex() === SOURCE_SHA256, "대한민국 경계 루트 인덱스 오류");
-        const [gridWest, gridSouth, ...bounds] = f64s(data, 48, 6);
-        const [west, south, east, north] = bounds;
-        requireBoundary(bounds.every(Number.isFinite) && west >= 124 && east <= 132 && west < east && south >= 32 && north <= 40 && south < north && gridWest === Math.floor(west * scale) / scale && gridSouth === Math.floor(south * scale) / scale && columns === Math.ceil(east * scale) - Math.floor(west * scale) && rows === Math.ceil(north * scale) - Math.floor(south * scale), "대한민국 경계 격자 범위 오류");
+        const gridWest = f64(data, 48), gridSouth = f64(data, 56);
+        const west = f64(data, 64), south = f64(data, 72), east = f64(data, 80), north = f64(data, 88);
+        requireBoundary(west >= 124 && east <= 132 && west < east && south >= 32 && north <= 40 && south < north && gridWest === Math.floor(west * scale) / scale && gridSouth === Math.floor(south * scale) / scale && columns === Math.ceil(east * scale) - Math.floor(west * scale) && rows === Math.ceil(north * scale) - Math.floor(south * scale), "대한민국 경계 격자 범위 오류");
         const southArea = areaOrLatitudeStep(south), northArea = areaOrLatitudeStep(north);
         const partOffset = 128 + tileCount * 12;
         const pagePart = partCount <= 256 ? new Uint8Array(pageCount) : new Uint16Array(pageCount);
@@ -458,7 +457,7 @@ async function loadBoundary() {
             nextPage += count;
         }
         requireBoundary(nextPage === pageCount, "대한민국 경계 조각 페이지 누락");
-        return { bytes, data, bounds, gridWest, gridSouth, scale, columns, rows, tileIndex, tileCount, partOffset, pageCount, pagePart, southArea, northArea, polygons, rings, vertices, atlas: null, atlasRequested: false };
+        return { bytes, data, west, south, east, north, gridWest, gridSouth, scale, columns, rows, tileIndex, tileCount, partOffset, pageCount, pagePart, southArea, northArea, polygons, rings, vertices, atlas: null, atlasRequested: false };
     })().catch(error => {
         boundaryPromise = null;
         throw error;
@@ -533,7 +532,7 @@ async function loadPage(boundary, tile, pageNumber) {
             const entry = 40 + index * 16;
             const longitude = coordinates.getFloat64(entry, true);
             const latitude = coordinates.getFloat64(entry + 8, true);
-            requireBoundary(inBounds(latitude, longitude, boundary.bounds), "대한민국 경계 정점 범위 오류");
+            requireBoundary(inBounds(latitude, longitude, boundary), "대한민국 경계 정점 범위 오류");
         }
         return { tile, kind, count, first, hole, ring: fieldA, polygon: fieldB, data: coordinates };
     }, decoded => decoded.data.byteLength);

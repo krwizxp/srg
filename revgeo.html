@@ -2708,9 +2708,9 @@
 		const GC_FIELDS = ["country", "name", "street", "type", "district", "suburb", "city", "county", "state", "region", "province", "town", "locality", "village", "neighbourhood", "municipality", "quarter", "hamlet", "township", "residential"];
 		function parseKoreanAdmin(f, p0, p1, primary, cityDistrict) {
 			const level6 = f.level6 || f.level7;
-			let sido = f.level4 || f.state, sigungu = "";
-			if (!sido && f.city && CONFIG.SPECIAL_CITIES.test(f.city)) sido = f.city;
-			if (sido && CONFIG.SPECIAL_CITIES.test(sido)) {
+			let sido = f.level4 || f.state, sigungu;
+			if (CONFIG.SPECIAL_CITIES.test(sido || f.city)) {
+				sido ||= f.city;
 				const cands = [cityDistrict, level6, f.county, primary, p0, p1];
 				sigungu = pickAdmin(cands, "구군", sido) || cands.find(n => n && n !== sido && n.at(-1) === "시" && !CONFIG.SPECIAL_CITIES.test(n)) || "";
 			} else {
@@ -2776,11 +2776,11 @@
 			const fields = { cityDistrict: text(gc.city_district) };
 			for (const lvl of [2, 4, 6, 7, 8, 9, 10]) fields[`level${lvl}`] = text(admin?.[`level${lvl}`]);
 			for (const key of GC_FIELDS) fields[key] = text(gc[key]);
-			let firstPart = "", p0 = "", p1 = "", partIdx = 0;
+			let firstPart = "", p0 = "", p1 = "";
 			for (let pos = 0; pos <= label.length;) {
 				const comma = label.indexOf(",", pos);
 				const part = (comma === -1 ? label.slice(pos) : label.slice(pos, comma)).trim();
-				if (partIdx === 0) firstPart = part;
+				if (pos === 0) firstPart = part;
 				if (part) {
 					if (!p0) p0 = part;
 					else {
@@ -2790,7 +2790,6 @@
 				}
 				if (comma === -1) break;
 				pos = comma + 1;
-				partIdx++;
 			}
 			const { sido, sigungu, eupmyeon } = getAdmin(fields, countryCode, p0, p1);
 			let tag = fields.name || firstPart || fields.street || fields.city;
@@ -4176,7 +4175,7 @@
 			acceptInputFile(file);
 		});
 		let koreaModulePromise, randomModulePromise;
-		const loadKoreaModule = () => koreaModulePromise ??= import("./korea_boundary.js?v=7").catch(error => { koreaModulePromise = null; throw error; });
+		const loadKoreaModule = () => koreaModulePromise ??= import("./korea_boundary.js?v=8").catch(error => { koreaModulePromise = null; throw error; });
 		const loadRandomModule = () => randomModulePromise ??= import("./srg_random.js?v=2").catch(error => { randomModulePromise = null; throw error; });
 		const prepareKorea = value => { void loadKoreaModule().then(m => m.prepareKorea(value)).catch(() => { }); };
 		const GENERATION_LIMIT = 10_000;
@@ -4362,7 +4361,7 @@
 						if (words.length >= 512) {
 							const controller = activeWorkerController = new AbortController();
 							try {
-								const { convertParallel } = await import("./srg_parallel.js?v=2");
+								const { convertParallel } = await import("./srg_parallel.js?v=3");
 								if (epoch !== outputEpoch || controller.signal.aborted) return;
 								const result = await convertParallel(words, {
 									workers: navigator.hardwareConcurrency || 2,
