@@ -101,12 +101,12 @@
 			cursor: pointer
 		}
 		button {
-			color: inherit
+			color: inherit;
+			transition: border-color .15s
 		}
 		.map-links a,
 		button {
-			-webkit-tap-highlight-color: transparent;
-			transition: border-color .15s
+			-webkit-tap-highlight-color: transparent
 		}
 		a {
 			color: var(--accent);
@@ -296,6 +296,11 @@
 		.elapsed-time {
 			color: var(--muted)
 		}
+		.map-recovery>*,
+		.map-links a,
+		.sheet-heading h2,
+		#ui-notice-text,
+		.confirm-actions .button,
 		#detail-coordinates,
 		#detail-tag,
 		#detail-title,
@@ -443,7 +448,6 @@
 		.segmented,
 		.segmented button,
 		.button,
-		.map-links a,
 		.track,
 		#auto-supp,
 		#filter-count,
@@ -468,6 +472,7 @@
 			min-width: 44px;
 			padding: 0
 		}
+		.map-links a:active,
 		:is(.icon-button, .segmented button):active:not(:disabled) {
 			background: var(--secondary-active)
 		}
@@ -533,7 +538,6 @@
 		}
 		.segmented :is([aria-selected=true], [aria-pressed=true]) {
 			background: var(--surface);
-			color: var(--fg);
 			font-weight: 600;
 			box-shadow: 0 1px 4px #00000014
 		}
@@ -568,7 +572,6 @@
 		}
 		.drop-text>svg,
 		.button,
-		.map-links a,
 		.coords-head svg,
 		.coords-empty svg,
 		.status.info {
@@ -598,16 +601,18 @@
 		}
 		.button,
 		.map-links a {
-			min-width: 44px;
-			padding: 11px 20px;
 			border: 1px solid transparent;
-			background: var(--tint);
-			font-size: .875rem;
 			font-weight: 500;
 			line-height: 1.28578;
-			text-align: center;
 			text-decoration: none;
 			transition: background-color .16s var(--spring), border-color .16s var(--spring), color .16s var(--spring)
+		}
+		.button {
+			min-width: 44px;
+			padding: 11px 20px;
+			background: var(--tint);
+			font-size: .875rem;
+			text-align: center
 		}
 		.button:active:not(:disabled) {
 			background: var(--tint-active);
@@ -1201,13 +1206,6 @@
 		.map-recovery {
 			margin: 8px 0 18px
 		}
-		.map-recovery>*,
-		.map-links a,
-		.sheet-heading h2,
-		#ui-notice-text,
-		.confirm-actions .button {
-			overflow-wrap: anywhere
-		}
 		.map-recovery>* {
 			flex: 1 1 10rem
 		}
@@ -1405,9 +1403,6 @@
 			padding: 12px 14px;
 			background: 0 0;
 			text-align: start
-		}
-		.map-links a:active {
-			background: var(--secondary-active)
 		}
 		.map-links {
 			display: grid;
@@ -2393,8 +2388,7 @@
 								enterkeyhint="search" id="filter-tag" inputmode="search" placeholder="지물 태그"
 								type="search"></label><label>전체주소<input enterkeyhint="search" id="filter-fulladdr"
 								inputmode="search" placeholder="전체주소" type="search"></label><button
-							class="button secondary" command="--filter-clear" commandfor="app" id="filter-clear"
-							type="button">
+							class="button secondary" command="--filter-clear" commandfor="app" type="button">
 							<svg aria-hidden="true" viewBox="0 0 24 24">
 								<path d="M20 7v5h-5M4 17v-5h5" />
 								<path d="M6 6a8 8 0 0 1 13.3 4M4.7 14A8 8 0 0 0 18 18" />
@@ -2628,8 +2622,8 @@
 		</div>
 		<p id="clear-description">현재 변환 결과를 지우면 복구할 수 없습니다.</p>
 		<div class="confirm-actions"><button autofocus class="button secondary" command="close"
-				commandfor="clear-dialog" id="clear-cancel" type="button">취소</button><button class="button danger"
-				id="clear-confirm" type="button">결과 지우기</button></div>
+				commandfor="clear-dialog" type="button">취소</button><button class="button danger" id="clear-confirm"
+				type="button">결과 지우기</button></div>
 	</dialog>
 	<dialog aria-describedby="bulk-description" aria-labelledby="bulk-title" id="bulk-dialog" role="alertdialog">
 		<div class="sheet-heading">
@@ -2640,7 +2634,7 @@
 		<p><a href="https://operations.osmfoundation.org/policies/nominatim/" rel="noopener noreferrer"
 				target="_blank">Nominatim 사용 정책</a></p>
 		<div class="confirm-actions"><button autofocus class="button secondary" command="close" commandfor="bulk-dialog"
-				id="bulk-cancel" type="button" value="cancel">취소</button><button class="button primary" command="close"
+				type="button" value="cancel">취소</button><button class="button primary" command="close"
 				commandfor="bulk-dialog" type="button" value="confirm">일회성 조회 확인</button></div>
 	</dialog>
 	<div class="ui-notice" hidden id="ui-notice" role="status" aria-atomic="true"><span
@@ -3464,7 +3458,7 @@
 		const CACHE_PRUNE_EVERY = 32;
 		let cacheWriters = null, tabId = null, cacheChannel = null, writeSequence = 0, cacheRowCeiling = null, writesSincePrune = 0, lastFetchAt = 0, dbPromise = null, cacheRetryAt = 0;
 		function ensureCacheChannel() {
-			if (cacheChannel) return cacheChannel;
+			if (cacheChannel) return;
 			cacheWriters = new Set();
 			cacheChannel = new BroadcastChannel(`${CONFIG.CACHE_DB_NAME}:v${CONFIG.CACHE_DB_VERSION}`);
 			cacheChannel.onmessage = ({ data }) => {
@@ -3479,7 +3473,6 @@
 				else return;
 				cacheRowCeiling = null;
 			};
-			return cacheChannel;
 		}
 		function getMemoryCache(cacheKey, now = Date.now()) {
 			const row = parsedCache.get(cacheKey);
@@ -3565,8 +3558,7 @@
 					tx.onerror = () => finish(reject, tx.error ?? new Error("Reverse geocoding cache transaction failed."));
 					tx.onabort = () => finish(reject, signal?.aborted ? signal.reason : tx.error ?? new Error("Reverse geocoding cache transaction aborted."));
 					if (signal) on(signal, "abort", onAbort, { once: true });
-					if (signal?.aborted) onAbort();
-					else operation(tx.objectStore(CONFIG.CACHE_STORE));
+					operation(tx.objectStore(CONFIG.CACHE_STORE));
 				} catch (err) {
 					abortTx();
 					finish(reject, err);
@@ -3609,14 +3601,13 @@
 			}
 		}
 		async function writeDiskCache(entries, signal) {
-			let syncToken = null, channel = null;
+			let syncToken = null;
 			try {
 				const db = await openCacheDb();
 				if (!db || signal.aborted) return;
-				channel = ensureCacheChannel();
 				tabId ??= `${performance.timeOrigin}:${Math.random().toString(36).slice(2)}`;
 				syncToken = `${tabId}:${++writeSequence}`;
-				channel.postMessage([0, syncToken]);
+				cacheChannel.postMessage([0, syncToken]);
 				const pendingWrites = writesSincePrune + entries.length, maintain = pendingWrites >= CACHE_PRUNE_EVERY;
 				let prunedRows = null;
 				await cacheTransaction(db, "readwrite", signal, store => {
@@ -3632,7 +3623,7 @@
 			} catch (err) {
 				if (!signal.aborted) console.warn("Reverse geocoding cache write failed.", err);
 			} finally {
-				if (syncToken !== null) channel.postMessage([1, syncToken]);
+				if (syncToken !== null) cacheChannel.postMessage([1, syncToken]);
 			}
 		}
 		function pruneCache(store, onRows) {
@@ -3826,9 +3817,8 @@
 							i--;
 							continue;
 						}
-						if (!state.isStopping) showStatus("재개합니다…");
+						showStatus("재개합니다…");
 					}
-					if (!isCurrent() || !state.isRunning) break;
 					const r = records[i], cacheKey = r.cacheKey;
 					let parsed = getMemoryCache(cacheKey);
 					const cacheHit = parsed !== undefined;
@@ -3840,7 +3830,6 @@
 								paintStatus(message, "info");
 								if (announce) announceStatus(message);
 							}));
-							signal.throwIfAborted();
 							if (!isCurrent()) break;
 							putMemoryCache(cacheKey, parsed);
 							cacheBatch.push({ cacheKey, parsed });
@@ -3859,7 +3848,7 @@
 					if (!isCurrent()) break;
 					commitResult(i, parsed, true);
 					const now = reportProgress(state.processed === total);
-					if (parsed.error && !state.isStopping) showStatus(`조회 실패: (${fmt(i1)}/${totalDisp}) ${parsed.error}`, "error");
+					if (parsed.error) showStatus(`조회 실패: (${fmt(i1)}/${totalDisp}) ${parsed.error}`, "error");
 					if (cacheHit && now - lastYield >= 8) await yieldAndReset();
 				} catch (err) {
 					if (signal.aborted && err?.name === "AbortError") break;
@@ -3951,7 +3940,7 @@
 					ensureCurrent();
 					const parts = ["\uFEFF구분,순번,\"좌표 (위도,경도)\",시·도,시·군·구,읍·면·동·리,지물 태그,전체주소,지도링크(Google),지도링크(OSM),지도링크(Naver),지도링크(Kakao)"];
 					const totalDisp = fmt(totalRows), chunkLines = [];
-					let chunkChars = 0, exported = 0;
+					let chunkChars = 0;
 					const flushChunk = () => {
 						if (!chunkLines.length) return;
 						parts.push("\n", chunkLines.join("\n"));
@@ -3966,10 +3955,9 @@
 						const line = `${country},${rowIndex + 1},"${latPrefix}${lat}, ${lon}",${addrCols},${csvEsc(result.error || addr.fullAddr)},"${MAP_BUILDERS[0](lat, lon, lat6, lon6)}","${MAP_BUILDERS[1](lat, lon, lat6, lon6)}",${MAP_BUILDERS[2](lat, lon, lat6, lon6)},"${MAP_BUILDERS[3](lat, lon, lat6, lon6)}"`;
 						chunkLines.push(line);
 						chunkChars += line.length + 1;
-						exported++;
 						if (chunkChars >= 1_000_000) {
 							flushChunk();
-							showStatus(`CSV 생성 중… (${fmt(exported)}/${totalDisp})`);
+							showStatus(`CSV 생성 중… (${fmt(pos + 1)}/${totalDisp})`);
 							await yieldToMain();
 							ensureCurrent();
 						}
@@ -4199,7 +4187,7 @@
 			const [num64Input, suppInput, runBtn, clearBtn, saveBtn, copyBtn, output, error, meta, suppDialog, suppForm, suppValues, rngCount, generateNum, generateSupp, autoSupp, rngError, generateDialog] =
 				["num64", "suppValues", "runBtn", "clearBtn", "saveOutput", "copyOutput", "output", "error", "meta", "supp-dialog", "supp-form", "supp-values", "rng-count", "generate-num64", "generate-supp", "auto-supp", "rng-error", "generate-supp-dialog"].map(byId);
 			const outputContent = query(".code-content", output);
-			let prepareTimer, suppRequest = null, returnFocus = null, chunks = [], manualBusy = false, copying = false, outputEpoch = 0, activeWorkerController = null;
+			let prepareTimer, suppRequest = null, returnFocus = null, chunks = [], copying = false, outputEpoch = 0, activeWorkerController = null;
 			on(num64Input, "input", () => {
 				clearTimeout(prepareTimer);
 				prepareTimer = setTimeout(() => {
@@ -4302,7 +4290,6 @@
 				finishSupplement(null);
 			});
 			const setBusy = busy => {
-				manualBusy = busy;
 				const hasOutput = chunks.length > 0;
 				for (const control of [rngCount, generateNum, generateSupp, autoSupp, runBtn]) control.disabled = busy;
 				outputReady = !busy && hasOutput;
@@ -4485,7 +4472,7 @@
 				const epoch = outputEpoch, snapshot = chunks, ownedFocus = document.activeElement === copyBtn;
 				clearInputErrors();
 				copying = true;
-				setBusy(manualBusy);
+				copyBtn.disabled = true;
 				let message = "복사됨", type = "info";
 				try {
 					if (!window.isSecureContext) throw new Error("클립보드 API를 사용할 수 없습니다. HTTPS 환경에서 다시 시도해 주세요.");
@@ -4495,7 +4482,7 @@
 					type = "error";
 				} finally {
 					copying = false;
-					setBusy(manualBusy);
+					copyBtn.disabled = saveBtn.disabled;
 				}
 				if (epoch !== outputEpoch || snapshot !== chunks) return;
 				if (ownedFocus && document.activeElement === document.body && document.hasFocus() && canFocus(copyBtn)) copyBtn.focus(NO_SCROLL);
@@ -4614,7 +4601,7 @@
 			adaptLayout();
 			if (mobileMedia.matches) {
 				requestAnimationFrame(() => { if (document.body.dataset.mobiletab === nextView) window.scrollTo(0, mobileScroll[nextView]); });
-				if (focusInView) (canFocus(active) ? active : byId(view === "results" ? "results-title" : "input-title")).focus(NO_SCROLL);
+				if (focusInView) (canFocus(active) ? active : byId(nextView === "results" ? "results-title" : "input-title")).focus(NO_SCROLL);
 			}
 		}
 		bindTablist(query(".mobile-nav"), "mobile", ["input", "results"], setMobileView, { focusOpt: NO_SCROLL });

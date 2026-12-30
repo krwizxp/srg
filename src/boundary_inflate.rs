@@ -111,7 +111,7 @@ impl Huffman {
             *slot = next_off;
             next_off = next_off.strict_add(len_cnt);
         }
-        (rem == 0 || (!require_complete && lengths.iter().all(|&len| len <= 1)))
+        (rem == 0 || (!require_complete && next_off == res.counts[1]))
             .ok_or("경계 압축 코드가 불완전합니다.")?;
         for (sym, &len) in lengths.iter().enumerate().filter(|&(_, &len)| len != 0) {
             let off = offsets

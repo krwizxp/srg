@@ -89,7 +89,7 @@ impl RandomDataBuildState<'_> {
             && !matches!(self.data.hangul_syllables, [0, ..])
             && self.korea.is_complete()
     }
-    fn offer_word(&mut self, value: u64, initial: bool) -> Result<()> {
+    fn offer_word(&mut self, value: u64) {
         if self.data.planet_number == 0
             && let Some(rem) = mix_bounded::<LOTTO_BUNDLE_MODULUS>(value, 0xD1B5_4A32_D192_ED03)
         {
@@ -154,10 +154,6 @@ impl RandomDataBuildState<'_> {
                 hi = hi.div_euclid(94);
             }
         }
-        if !initial {
-            self.korea.offer_supplement(value)?;
-        }
-        Ok(())
     }
 }
 impl RandomDataSet {
@@ -175,12 +171,14 @@ impl RandomDataSet {
             data: self,
         };
         fields.fill_coords();
-        fields.offer_word(initial, true)?;
+        fields.offer_word(initial);
         for _ in 0..1024_usize {
             if fields.is_complete() {
                 break;
             }
-            fields.offer_word(next_supp("미완성 필드 보완")?, false)?;
+            let supp = next_supp("미완성 필드 보완")?;
+            fields.offer_word(supp);
+            fields.korea.offer_supplement(supp)?;
         }
         fields
             .is_basic_complete()
