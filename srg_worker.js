@@ -1,4 +1,4 @@
-import { convertNumber, formatOutput } from "./srg_random.js?v=4";
+import { convertNumber, formatOutput } from "./srg_random.js?v=5";
 import { sampleKorea } from "./korea_boundary.js?v=10";
 self.onmessage = async ({ data }) => {
     try {
