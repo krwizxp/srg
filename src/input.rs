@@ -11,6 +11,17 @@ use std::io::{self, BufRead as _, Error as IoError, Result as IoResult, Write, s
 #[cfg(target_arch = "x86_64")]
 pub(super) const BATCH_COUNT_INPUT_MAX_BYTES: usize = 64;
 pub(super) const DEFAULT_INPUT_LINE_MAX_BYTES: usize = 4096;
+#[cfg(target_arch = "x86_64")]
+const _: () = {
+    assert!(
+        MAX_BATCH_GENERATE_COUNT == 10_000_000,
+        "MAX_BATCH_GENERATE_COUNT error literal must match constant"
+    );
+    assert!(
+        MAX_LADDER_ENTRIES == 512,
+        "MAX_LADDER_ENTRIES error literal must match constant"
+    );
+};
 pub(super) fn get_validated_input<'writer, T, E>(
     prompt: Arguments<'_>,
     input_buf: &mut String,
@@ -127,13 +138,11 @@ pub(super) fn read_u64_hex_input(
     .map_err(Into::into)
 }
 #[cfg(target_arch = "x86_64")]
-pub(super) fn validate_batch_count(count: usize) -> CoreResult<usize, Cow<'static, str>> {
+pub(super) const fn validate_batch_count(count: usize) -> CoreResult<usize, &'static str> {
     if count == 0 {
-        Err(Cow::Borrowed("1 이상의 값을 입력해 주세요."))
+        Err("1 이상의 값을 입력해 주세요.")
     } else if count > MAX_BATCH_GENERATE_COUNT {
-        Err(Cow::Owned(format!(
-            "대량 생성 개수는 최대 {MAX_BATCH_GENERATE_COUNT}건까지 입력할 수 있습니다."
-        )))
+        Err("대량 생성 개수는 최대 10000000건까지 입력할 수 있습니다.")
     } else {
         Ok(count)
     }
@@ -166,9 +175,7 @@ pub(super) fn validate_ladder_csv(
         count = count.strict_add(1);
         match expected_count {
             None if count > MAX_LADDER_ENTRIES => {
-                return Err(Cow::Owned(format!(
-                    "플레이어 수가 최대 {MAX_LADDER_ENTRIES}명을 초과했습니다."
-                )));
+                return Err(Cow::Borrowed("플레이어 수가 최대 512명을 초과했습니다."));
             }
             Some(expected) if count > expected => break,
             None | Some(_) => {}
