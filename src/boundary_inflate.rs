@@ -1,6 +1,6 @@
 use crate::{
     diagnostic::{AppError, Result, or_abort},
-    numeric::{low_u16_from_u64, low_u32_from_u64},
+    numeric::{low_u8_from_u32, low_u16_from_u64, low_u32_from_u64},
 };
 use std::sync::LazyLock;
 const CODE_ORDER: [u8; 19] = [
@@ -200,7 +200,7 @@ impl TryFrom<&mut Bits<'_>> for HuffmanTrees {
         for &pos in CODE_ORDER.iter().take(code_cnt) {
             *code_lens
                 .get_mut(usize::from(pos))
-                .ok_or("경계 압축 코드 순서 오류")? = bits.read(3)?.to_le_bytes()[0];
+                .ok_or("경계 압축 코드 순서 오류")? = low_u8_from_u32(bits.read(3)?);
         }
         let codes = Huffman::new(&code_lens, true)?;
         let total = lit_cnt.strict_add(dist_cnt);
@@ -272,7 +272,7 @@ impl<'output> TryFrom<(&[u8], &'output mut [u8])> for InflatedPage<'output> {
                     (length ^ bits.read(16)? == 0xFFFF).ok_or("경계 압축 저장 블록 오류")?;
                     for _ in 0..length {
                         *output.get_mut(written).ok_or("경계 압축 출력 한도 오류")? =
-                            bits.read(8)?.to_le_bytes()[0];
+                            low_u8_from_u32(bits.read(8)?);
                         written = written.strict_add(1);
                     }
                 }
@@ -297,17 +297,12 @@ impl<'output> TryFrom<(&[u8], &'output mut [u8])> for InflatedPage<'output> {
                             written = written.wrapping_add(1);
                             continue;
                         }
-                        let length = decode_extra(
-                            false,
-                            u32::from(sym.strict_sub(257)),
-                            &mut bits,
-                            "경계 압축 길이 코드 오류",
-                        )?;
+                        let length =
+                            decode_extra(false, u32::from(sym.strict_sub(257)), &mut bits)?;
                         let backward = decode_extra(
                             true,
                             u32::from(trees.distance.symbol(&mut bits)?),
                             &mut bits,
-                            "경계 압축 거리 코드 오류",
                         )?;
                         let src = written
                             .checked_sub(backward)
@@ -372,14 +367,9 @@ impl<'output> TryFrom<(&[u8], &'output mut [u8])> for InflatedPage<'output> {
     }
 }
 #[inline]
-fn decode_extra(
-    is_distance: bool,
-    index: u32,
-    bits: &mut Bits<'_>,
-    code_err: &'static str,
-) -> Result<usize> {
+fn decode_extra(is_distance: bool, index: u32, bits: &mut Bits<'_>) -> Result<usize> {
     let (base, extra) = if is_distance {
-        (index < 30).ok_or(code_err)?;
+        (index < 30).ok_or("경계 압축 거리 코드 오류")?;
         if index < 4 {
             (index.strict_add(1), 0)
         } else {
@@ -387,7 +377,7 @@ fn decode_extra(
             (((2_u32.strict_add(index & 1_u32)) << ex).strict_add(1), ex)
         }
     } else {
-        (index < 29).ok_or(code_err)?;
+        (index < 29).ok_or("경계 압축 길이 코드 오류")?;
         if index < 8 {
             (index.strict_add(3), 0)
         } else if index == 28 {
