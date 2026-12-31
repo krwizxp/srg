@@ -408,16 +408,50 @@ function atlasState(boundary, point, tile) {
     const fineRow = Math.min(subdivision - 1, Math.floor((point[0] - boundary.gridSouth) * boundary.scale * subdivision) - row * subdivision);
     requireBoundary(fineColumn >= 0 && fineRow >= 0, "대한민국 세부 격자 좌표 범위 오류");
     const index = (lower * subdivision + fineRow) * subdivision + fineColumn;
-    return (states[index >>> 2] >>> ((index & 3) * 2)) & 3;
+    const byte = index >>> 2, shift = (index & 3) * 2;
+    const state = (states[byte] >>> shift) & 3;
+    const detail = boundary.atlas.detail;
+    if (state !== 2 || !detail) return state;
+    const x = (point[1] - boundary.gridWest) * boundary.scale * 64;
+    const y = (point[0] - boundary.gridSouth) * boundary.scale * 64;
+    if (Number.isInteger(x) || Number.isInteger(y)) return state;
+    let rank = detail.offsets[lower] + detail.counts[states[byte] & ((1 << shift) - 1)];
+    for (let i = lower * 64; i < byte; i++) rank += detail.counts[states[i]];
+    return (detail.bytes[rank * 4 + (y & 3)] >>> ((x & 3) * 2)) & 3;
+}
+async function matchesDigest(bytes, expected) {
+    return new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)).toHex() === expected;
+}
+async function loadDetail() {
+    const digest = "3d85cdecd489f98b06625865495ae6583d9b01baccc06bc17da9f0c7242c0615";
+    const bytes = await download("detail-64.bin", 342388, digest);
+    return bytes.length === 342388 && await matchesDigest(bytes, digest) ? bytes : null;
+}
+function indexDetail(atlas, bytes) {
+    const counts = Uint8Array.from({ length: 256 }, (_, i) => ((i >>> 1) & 1) + ((i >>> 3) & 1) + ((i >>> 5) & 1) + (i >>> 7));
+    const offsets = new Uint32Array(atlas.states.length / 64);
+    let rank = 0;
+    for (let i = 0; i < atlas.states.length; i++) {
+        if (!(i & 63)) offsets[i >>> 6] = rank;
+        rank += counts[atlas.states[i]];
+    }
+    if (rank * 4 === bytes.length) atlas.detail = { bytes, offsets, counts };
 }
 function requestAtlas(boundary) {
     if (boundary.atlasRequested) return;
     boundary.atlasRequested = true;
-    setTimeout(async () => {
+    const load = async () => {
         try {
-            boundary.atlas = decodeAtlas(await download("atlas-16.bin", 165024, ATLAS_SHA256), boundary);
+            const atlas = download("atlas-16.bin", 165024, ATLAS_SHA256);
+            const detail = typeof document === "undefined" ? loadDetail().catch(() => null) : null;
+            const data = await atlas;
+            boundary.atlas = decodeAtlas(data, boundary);
+            const bytes = await detail;
+            if (bytes && await matchesDigest(data, ATLAS_SHA256)) indexDetail(boundary.atlas, bytes);
         } catch {}
-    }, 0);
+    };
+    if (typeof document === "undefined") void load();
+    else setTimeout(load, 0);
 }
 async function loadBoundary() {
     if (!boundaryPromise) boundaryPromise = (async () => {
@@ -561,6 +595,11 @@ async function* tilePages(boundary, tile) {
 }
 async function covers(boundary, point, tile) {
     const [latitude, longitude] = point;
+    if (!boundary.atlasRequested && typeof document === "undefined") {
+        requestAtlas(boundary);
+        const first = u32(boundary.data, 132 + tile * 12);
+        await loadPart(boundary, partNumber(boundary, first));
+    }
     if (boundary.atlas) {
         const refined = atlasState(boundary, point, tile);
         if (refined !== 2) return refined === 1;
