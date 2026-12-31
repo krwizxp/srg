@@ -2,7 +2,7 @@ use crate::{
     IS_TERMINAL,
     buffmt::{ByteCursor, digit_byte, two_digits},
     diagnostic::{AppError, Result, or_abort},
-    numeric::{low_u8_from_u32, low_u32_from_u64},
+    numeric::{low_u8_from_u32, low_u8_from_u64, low_u32_from_u64},
     stop_input::StopInput,
 };
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -812,8 +812,7 @@ impl AppState {
             let since_epoch = st.current_server_time_at(now)?.duration_since(UNIX_EPOCH)?;
             let kst_secs = since_epoch.as_secs().strict_add(KST_OFFSET_SECS);
             let days = kst_secs.div_euclid(SECS_PER_DAY_U64);
-            let dow_idx = usize::try_from(days.strict_add(4).rem_euclid(7))
-                .unwrap_or_else(|_| process::abort());
+            let dow_idx = usize::from(low_u8_from_u64(days.strict_add(4).rem_euclid(7)));
             let (hour, minute, second) =
                 hms_from_second_of_day(low_u32_from_u64(kst_secs.rem_euclid(SECS_PER_DAY_U64)));
             let (year, month, day) = http_date::civil_from_days(
@@ -977,8 +976,7 @@ impl TargetTimeOfDay {
             .as_secs()
             .checked_add(KST_OFFSET_SECS)
             .ok_or("KST 현재 시각 계산 중 overflow가 발생했습니다.")?;
-        let current_sec = u32::try_from(kst_secs.rem_euclid(SECS_PER_DAY_U64))
-            .map_err(|src| AppError::context("KST 초 변환 실패", src))?;
+        let current_sec = low_u32_from_u64(kst_secs.rem_euclid(SECS_PER_DAY_U64));
         let current_day = kst_secs.div_euclid(SECS_PER_DAY_U64);
         let target_day = if target_sec < current_sec {
             current_day

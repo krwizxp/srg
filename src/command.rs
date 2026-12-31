@@ -127,8 +127,7 @@ where
                     Self::arg_text(&count_arg, "count", BATCH_COUNT_INPUT_MAX_BYTES)?
                         .parse::<usize>()
                         .map_err(|src| Self::invalid_arg("count", src))?,
-                )
-                .map_err(AppError::message)?;
+                )?;
                 Ok(Self::Generate { count })
             }
             #[cfg(target_arch = "x86_64")]

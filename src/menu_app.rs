@@ -42,6 +42,8 @@ cfg_select! {
         );
     }
 }
+const U64_RANGE_HINT: &str =
+    "최소값 예: 0 또는 0x0, 최대값 예: 18446744073709551615 또는 0xFFFFFFFFFFFFFFFF";
 const MENU_SELECTION_INPUT_MAX_BYTES: usize = 256;
 pub(super) struct MenuApp {
     pub input_buffer: String,
@@ -113,7 +115,7 @@ impl MenuApp {
                                 BATCH_COUNT_INPUT_MAX_BYTES,
                                 |raw| {
                                     raw.parse::<usize>()
-                                        .map_err(|_parse| Cow::Borrowed("유효한 숫자를 입력해 주세요."))
+                                        .map_err(|_parse| "유효한 숫자를 입력해 주세요.")
                                         .and_then(validate_batch_count)
                                 },
                             )?
@@ -141,10 +143,7 @@ impl MenuApp {
     ) -> Result<()> {
         writeln!(out, "\nnum_64/supp 수동 입력 변환 모드")?;
         let manual_num_64 = read_u64_hex_input(
-            format_args!(
-                "num_64를 입력해 주세요 (최소값 예: 0 또는 0x0, 최대값 예: {max_u64} 또는 0x{max_u64:X}): ",
-                max_u64 = u64::MAX
-            ),
+            format_args!("num_64를 입력해 주세요 ({U64_RANGE_HINT}): "),
             &mut self.input_buffer,
             out,
             err,
@@ -153,10 +152,7 @@ impl MenuApp {
         let mut next_supp = |reason: &'static str| -> Result<u64> {
             supp_count = supp_count.strict_add(1);
             read_u64_hex_input(
-                format_args!(
-                    "supp 값 #{supp_count} 입력 ({reason}, 최소값 예: 0 또는 0x0, 최대값 예: {max_u64} 또는 0x{max_u64:X}): ",
-                    max_u64 = u64::MAX
-                ),
+                format_args!("supp 값 #{supp_count} 입력 ({reason}, {U64_RANGE_HINT}): "),
                 &mut self.input_buffer,
                 out,
                 err,
