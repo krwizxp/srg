@@ -240,7 +240,7 @@ Hex 코드: #${h0}${h1}${h2} #${h3}${h4}${h5}
 세계 위경도: ${formatCoordinate(data.world[0])}, ${formatCoordinate(data.world[1])}
 NMS 은하 번호: ${b0 + 1}
 NMS 포탈 주소: ${data.planet} ${paddedHex(data.system, 3)
-		} ${paddedHex(data.portalY, 2)} ${paddedHex(data.portalZ, 3)
+		} ${h3} ${paddedHex(data.portalZ, 3)
 		} ${paddedHex(data.portalX, 3)} (${data.glyphs
 		})
 NMS 은하 좌표: ${paddedHex(data.galaxyX, 4)}:${paddedHex(data.galaxyY, 4)

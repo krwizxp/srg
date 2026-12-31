@@ -12,14 +12,11 @@ class InflateBits {
         this.position = 0;
         this.length = bytes.length * 8;
     }
-    peek(count) {
-        inflateRequire(this.position + count <= this.length, "경계 압축 데이터가 잘렸습니다.");
-        const index = Math.floor(this.position / 8);
-        return ((this.bytes[index] | this.bytes[index + 1] << 8 | this.bytes[index + 2] << 16)
-            >>> (this.position % 8)) & ((1 << count) - 1);
-    }
     read(count) {
-        const value = this.peek(count);
+        inflateRequire(this.position + count <= this.length, "경계 압축 데이터가 잘렸습니다.");
+        const index = this.position >>> 3;
+        const value = ((this.bytes[index] | this.bytes[index + 1] << 8 | this.bytes[index + 2] << 16)
+            >>> (this.position & 7)) & ((1 << count) - 1);
         this.position += count;
         return value;
     }
@@ -47,18 +44,16 @@ function inflateHuffman(lengths, complete = false) {
     }
     let first = 0;
     let index = 0;
-    for (let length = 1; length < 16; length++) {
+    for (let length = 1; length <= 9; length++) {
         for (let offset = 0; offset < counts[length]; offset++) {
-            if (length <= 9) {
-                let code = first + offset;
-                let reversed = 0;
-                for (let bit = 0; bit < length; bit++) {
-                    reversed = (reversed << 1) | (code & 1);
-                    code >>>= 1;
-                }
-                const packed = (length << 9) | symbols[index + offset];
-                for (let slot = reversed; slot < 512; slot += 1 << length) quick[slot] = packed;
+            let code = first + offset;
+            let reversed = 0;
+            for (let bit = 0; bit < length; bit++) {
+                reversed = (reversed << 1) | (code & 1);
+                code >>>= 1;
             }
+            const packed = (length << 9) | symbols[index + offset];
+            for (let slot = reversed; slot < 512; slot += 1 << length) quick[slot] = packed;
         }
         index += counts[length];
         first = (first + counts[length]) * 2;
@@ -110,11 +105,9 @@ function inflateDynamic(bits) {
             inflateRequire(filled > 0, "경계 압축 코드 반복 오류");
             value = lengths[filled - 1];
             count = bits.read(2) + 3;
-        } else if (symbol === 17 || symbol === 18) {
+        } else {
             value = 0;
             count = symbol === 17 ? bits.read(3) + 3 : bits.read(7) + 11;
-        } else {
-            throw new Error("경계 압축 코드 길이 오류");
         }
         const next = filled + count;
         inflateRequire(next <= total, "경계 압축 코드 반복 한도 오류");
@@ -591,10 +584,11 @@ async function covers(boundary, point, tile) {
             if (latitude >= minY && latitude <= maxY) {
                 const minX = Math.min(startX, endX), maxX = Math.max(startX, endX);
                 const spansLatitude = (startY > latitude) !== (endY > latitude);
-                if (spansLatitude && longitude < minX) parity = !parity;
-                else if (longitude <= maxX) {
+                if (longitude < minX) {
+                    if (spansLatitude) parity = !parity;
+                } else if (longitude <= maxX) {
                     const side = orientation(startX, startY, endX, endY, longitude, latitude);
-                    if (side === 0 && longitude >= minX) boundaryHit = true;
+                    if (side === 0) boundaryHit = true;
                     if (spansLatitude) parity = parity !== (endY > startY ? side > 0 : side < 0);
                 }
             }

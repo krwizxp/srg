@@ -72,7 +72,6 @@
 			--mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
 			--page-gutter: 28px;
 			font-family: system-ui, -apple-system, BlinkMacSystemFont, "Pretendard", "Segoe UI", "Noto Sans CJK KR", sans-serif;
-			font-size: 100%;
 			scrollbar-width: thin;
 			scrollbar-color: var(--control) transparent
 		}
@@ -353,7 +352,6 @@
 		.site-header,
 		.mobile-nav {
 			background: var(--glass);
-			-webkit-backdrop-filter: blur(20px) saturate(1.8);
 			backdrop-filter: blur(20px) saturate(1.8)
 		}
 		.site-header {
@@ -392,18 +390,15 @@
 		.site-brand h1,
 		.table-zone,
 		.segmented button,
-		.coords-panel,
 		.field,
 		.filters :is(input, select),
 		.rng-generator input[type=number],
-		.settings select,
 		.search-field,
 		.inspector {
 			min-width: 0
 		}
 		.site-brand h1 {
-			font-size: 1.2rem;
-			letter-spacing: 0
+			font-size: 1.2rem
 		}
 		.steps {
 			gap: 24px;
@@ -1372,7 +1367,6 @@
 			#display-settings:open,
 			#map-popover:popover-open {
 				background: var(--glass);
-				-webkit-backdrop-filter: blur(20px) saturate(1.8);
 				backdrop-filter: blur(20px) saturate(1.8)
 			}
 			:is(#display-settings:open, #map-popover:popover-open)>.sheet-heading {
@@ -1503,7 +1497,6 @@
 			width: min(320px, calc(100vw - 32px));
 			text-align: center
 		}
-		#detail-full[dir=auto],
 		.address-main[dir=auto],
 		.address-sub[dir=auto] {
 			text-align: start
@@ -1682,9 +1675,6 @@
 				overflow: visible;
 				min-height: 280px;
 				max-height: none
-			}
-			.table-wrap:not(:has(tbody>tr)) {
-				min-height: 96px
 			}
 			thead {
 				position: absolute;
@@ -1924,14 +1914,6 @@
 		.page-footer {
 			padding-inline: max(var(--page-gutter), env(safe-area-inset-left)) max(var(--page-gutter), env(safe-area-inset-right))
 		}
-		@supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))) {
-			.site-header,
-			.mobile-nav,
-			#display-settings:open,
-			#map-popover:popover-open {
-				background: var(--surface)
-			}
-		}
 		@media (hover:hover) and (pointer:fine) {
 			:is(.icon-button, .segmented button):hover:not(:active):not(:disabled),
 			.mobile-nav button:hover:not(:active):not(:disabled),
@@ -2008,7 +1990,6 @@
 			#display-settings:open,
 			#map-popover:popover-open {
 				background: var(--surface);
-				-webkit-backdrop-filter: none;
 				backdrop-filter: none
 			}
 		}
@@ -2063,7 +2044,6 @@
 		(hover:none) and (pointer:coarse) {
 			.site-header {
 				background: var(--page);
-				-webkit-backdrop-filter: none;
 				backdrop-filter: none
 			}
 		}
@@ -2086,7 +2066,6 @@
 				display: none !important
 			}
 			#app,
-			.results,
 			.results-grid,
 			body[data-mobiletab=input] .results {
 				display: block;
@@ -2232,7 +2211,7 @@
 							<path d="M4 7h15m-4-4 4 4-4 4M20 17H5m4-4-4 4 4 4" />
 						</svg> 좌표로 변환 </button>
 					<button class="button secondary" disabled id="saveOutput" type="button">
-						<svg aria-hidden="true" viewbox="0 0 24 24">
+						<svg aria-hidden="true" viewBox="0 0 24 24">
 							<path d="M12 4.5v10" />
 							<path d="m8 10.75 4 4 4-4" />
 							<path d="M5.5 18.5h13" />
@@ -2257,7 +2236,7 @@
 			</div>
 			<section aria-labelledby="coords-label" class="coords-panel" data-empty="true" data-expanded="false">
 				<div class="coords-head">
-					<h2 class="label" id="coords-label"><svg aria-hidden="true" viewbox="0 0 24 24">
+					<h2 class="label" id="coords-label"><svg aria-hidden="true" viewBox="0 0 24 24">
 							<path d="M19 10c0 5-7 11-7 11s-7-6-7-11a7 7 0 1 1 14 0Z" />
 							<circle cx="12" cy="10" r="2.5" />
 						</svg>추출된 좌표 (lat,lon)</h2><span>총 <strong id="coords-count">0</strong>개</span>
@@ -2297,21 +2276,21 @@
 							</svg><span>경과 시간 <time id="elapsed">00:00:00</time></span></span></div>
 					<div class="input-actions"><button class="button primary" command="--start" commandfor="app"
 							disabled id="start" type="button">
-							<svg aria-hidden="true" viewbox="0 0 24 24">
+							<svg aria-hidden="true" viewBox="0 0 24 24">
 								<path d="m8 5 11 7-11 7Z" fill="currentColor" stroke="none" />
 							</svg>
 							<span>주소 조회 시작</span>
 						</button><button class="button" command="--pause" commandfor="app" disabled hidden id="pause"
 							type="button">
-							<svg aria-hidden="true" viewbox="0 0 24 24">
+							<svg aria-hidden="true" viewBox="0 0 24 24">
 								<path d="M7 5h3v14H7zM14 5h3v14h-3z" fill="currentColor" stroke="none" />
 							</svg> 일시정지 </button><button class="button primary" command="--resume" commandfor="app"
 							disabled hidden id="resume" type="button">
-							<svg aria-hidden="true" viewbox="0 0 24 24">
+							<svg aria-hidden="true" viewBox="0 0 24 24">
 								<path d="m8 5 11 7-11 7Z" fill="currentColor" stroke="none" />
 							</svg> 재개 </button><button class="button" command="--stop" commandfor="app" disabled hidden
 							id="stop" type="button">
-							<svg aria-hidden="true" viewbox="0 0 24 24">
+							<svg aria-hidden="true" viewBox="0 0 24 24">
 								<rect fill="currentColor" height="14" rx="1.5" stroke="none" width="14" x="5" y="5" />
 							</svg> 중지 </button></div>
 				</section>
@@ -2479,7 +2458,7 @@
 						</div>
 						<p dir="ltr" id="detail-coordinates"></p>
 						<button class="button open-map" id="detail-map-links" popovertarget="map-popover"
-							popovertargetaction="show" type="button"><svg aria-hidden="true" viewbox="0 0 24 24">
+							popovertargetaction="show" type="button"><svg aria-hidden="true" viewBox="0 0 24 24">
 								<path d="m3 5 6-3 6 3 6-3v17l-6 3-6-3-6 3Z" />
 								<path d="M9 2v17m6-14v17" />
 							</svg>지도에서 열기</button>
@@ -2517,13 +2496,13 @@
 	<nav aria-label="작업 화면 이동" class="mobile-bottom">
 		<div aria-label="작업 화면" class="mobile-nav" role="tablist">
 			<button aria-controls="input-view" aria-selected="true" data-mobile="input" id="mobile-input-tab" role="tab"
-				tabindex="0" type="button"><svg aria-hidden="true" viewbox="0 0 24 24">
+				type="button"><svg aria-hidden="true" viewBox="0 0 24 24">
 					<path
 						d="M6.5 2A2.5 2.5 0 0 0 4 4.5v15A2.5 2.5 0 0 0 6.5 22h11a2.5 2.5 0 0 0 2.5-2.5V9h-5a2 2 0 0 1-2-2V2ZM15 2.6V7h4.4ZM8 12a1 1 0 0 1 1-1h6a1 1 0 1 1 0 2H9a1 1 0 0 1-1-1Zm0 5a1 1 0 0 1 1-1h6a1 1 0 1 1 0 2H9a1 1 0 0 1-1-1Z"
 						fill-rule="evenodd" />
 				</svg>입력</button>
 			<button aria-controls="results-view" aria-selected="false" data-mobile="results" id="mobile-results-tab"
-				role="tab" tabindex="-1" type="button"><svg aria-hidden="true" viewbox="0 0 24 24">
+				role="tab" tabindex="-1" type="button"><svg aria-hidden="true" viewBox="0 0 24 24">
 					<path
 						d="M5 3a3 3 0 0 0-3 3v12a3 3 0 0 0 3 3h14a3 3 0 0 0 3-3V6a3 3 0 0 0-3-3Zm2 3a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3Zm4 .5a1 1 0 0 0 0 2h6a1 1 0 1 0 0-2ZM7 10.5a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3Zm4 .5a1 1 0 0 0 0 2h6a1 1 0 1 0 0-2ZM7 15a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3Zm4 .5a1 1 0 0 0 0 2h6a1 1 0 1 0 0-2Z"
 						fill-rule="evenodd" />
@@ -3373,7 +3352,7 @@
 					if (done) break;
 					if (shouldYield()) await yieldAndCheck();
 				}
-				if (trailingCr || length) consumeText(emit());
+				if (length) consumeText(emit());
 			} finally {
 				if (signal) signal.removeEventListener("abort", abort);
 				await cancelStream();
@@ -3557,7 +3536,6 @@
 			});
 		}
 		async function readDiskCache(results, signal) {
-			if (!results.size) return;
 			const db = await openCacheDb();
 			signal.throwIfAborted();
 			if (!db) return;
@@ -3954,7 +3932,6 @@
 						}
 					}
 					flushChunk();
-					ensureCurrent();
 					downloadBlob(new Blob(parts, { type: "text/csv;charset=utf-8" }), `${sourceFile.name.replace(/\.[^.]+$/, "")}_${new Date().toISOString().replace(/[:.]/g, "-")}.csv`);
 					showStatus("CSV 저장 요청", "success");
 				} catch (err) {
@@ -4144,8 +4121,8 @@
 			acceptInputFile(file);
 		});
 		let koreaModulePromise, randomModulePromise;
-		const loadKoreaModule = () => koreaModulePromise ??= import("./korea_boundary.js?v=10").catch(error => { koreaModulePromise = null; throw error; });
-		const loadRandomModule = () => randomModulePromise ??= import("./srg_random.js?v=5").catch(error => { randomModulePromise = null; throw error; });
+		const loadKoreaModule = () => koreaModulePromise ??= import("./korea_boundary.js?v=11").catch(error => { koreaModulePromise = null; throw error; });
+		const loadRandomModule = () => randomModulePromise ??= import("./srg_random.js?v=6").catch(error => { randomModulePromise = null; throw error; });
 		const prepareKorea = value => { void loadKoreaModule().then(m => m.prepareKorea(value)).catch(() => { }); };
 		const GENERATION_LIMIT = 10_000;
 		function checkGenerationLimit(count, message) {
@@ -4329,7 +4306,7 @@
 						if (words.length >= 512) {
 							const controller = activeWorkerController = new AbortController();
 							try {
-								const { convertParallel } = await import("./srg_parallel.js?v=6");
+								const { convertParallel } = await import("./srg_parallel.js?v=7");
 								if (epoch !== outputEpoch || controller.signal.aborted) return;
 								const result = await convertParallel(words, {
 									workers: navigator.hardwareConcurrency || 2,
@@ -4460,14 +4437,14 @@
 			});
 			on(copyBtn, "click", async () => {
 				if (copying) return;
-				const epoch = outputEpoch, snapshot = chunks, ownedFocus = document.activeElement === copyBtn;
+				const epoch = outputEpoch, ownedFocus = document.activeElement === copyBtn;
 				clearInputErrors();
 				copying = true;
 				copyBtn.disabled = true;
 				let message = "복사됨", type = "info";
 				try {
 					if (!window.isSecureContext) throw new Error("클립보드 API를 사용할 수 없습니다. HTTPS 환경에서 다시 시도해 주세요.");
-					await navigator.clipboard.write([new ClipboardItem({ "text/plain": outputBlob(snapshot, false) })]);
+					await navigator.clipboard.write([new ClipboardItem({ "text/plain": outputBlob(chunks, false) })]);
 				} catch (err) {
 					message = err instanceof Error ? err.message : "클립보드 복사에 실패했습니다.";
 					type = "error";
@@ -4475,7 +4452,7 @@
 					copying = false;
 					copyBtn.disabled = saveBtn.disabled;
 				}
-				if (epoch !== outputEpoch || snapshot !== chunks) return;
+				if (epoch !== outputEpoch) return;
 				if (ownedFocus && document.activeElement === document.body && document.hasFocus() && canFocus(copyBtn)) copyBtn.focus(NO_SCROLL);
 				showNotice(message, type);
 			});
