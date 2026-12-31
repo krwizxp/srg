@@ -1,9 +1,10 @@
 use super::{NativeInputSendStatus, TriggerAction};
-use crate::{diagnostic::terminal_safe, write_line_best_effort};
+use crate::write_line_best_effort;
 use core::{
     ffi::c_void,
     mem::offset_of,
     ptr::{NonNull, null_mut},
+    result::Result as CoreResult,
 };
 use std::io::Write;
 #[link(name = "CoreFoundation", kind = "framework")]
@@ -35,7 +36,6 @@ type CGEventTapLocation = u32;
 type CGEventType = u32;
 type CGKeyCode = u16;
 type CGMouseButton = u32;
-type InputResult<T> = Result<T, String>;
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct CGPoint {
@@ -59,10 +59,8 @@ impl Drop for Event {
     }
 }
 impl Event {
-    fn from_raw(raw_ptr: CGEventRef, context: &str) -> InputResult<Self> {
-        NonNull::new(raw_ptr)
-            .map(Self)
-            .ok_or_else(|| format!("{context}: CGEvent 생성 실패"))
+    fn from_raw(raw_ptr: CGEventRef, context: &'static str) -> CoreResult<Self, &'static str> {
+        NonNull::new(raw_ptr).map(Self).ok_or(context)
     }
     fn post(&self) {
         // SAFETY: self.0 is a live CGEventRef retained by self.
@@ -77,7 +75,7 @@ impl TriggerAction {
             write_line_best_effort(err, format_args!("[경고] macOS 입력 제어 권한이 없습니다."));
             return NativeInputSendStatus::FailedBeforeSend;
         }
-        let result: InputResult<()> = (|| {
+        let result: CoreResult<(), &'static str> = (|| {
             let events = match self {
                 Self::LeftClick => {
                     // SAFETY: null asks CoreGraphics to use the default source.
@@ -123,7 +121,7 @@ impl TriggerAction {
             Err(source) => {
                 write_line_best_effort(
                     err,
-                    format_args!("[경고] macOS native 입력 실패: {}", terminal_safe(&source)),
+                    format_args!("[경고] macOS native 입력 실패: {source}: CGEvent 생성 실패"),
                 );
                 NativeInputSendStatus::FailedBeforeSend
             }
