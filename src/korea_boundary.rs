@@ -27,6 +27,7 @@ macro_rules! boundary_parts {
     };
 }
 const ATLAS_DATA: &[u8] = include_bytes!("../data/korea-boundary-v4/atlas-16.bin");
+const DETAIL: &[u8; 342_388] = include_bytes!("../data/korea-boundary-v4/detail-64.bin");
 const ATLAS_INDEX_HASH: [u8; 32] = [
     0x8C, 0xB2, 0x0A, 0x5C, 0x0D, 0xA9, 0xC3, 0xD6, 0x22, 0x5E, 0xFB, 0x03, 0x23, 0xE2, 0x4A, 0x4F,
     0x99, 0x2E, 0xB3, 0x02, 0x9A, 0x77, 0x2D, 0xA3, 0xA7, 0x1A, 0x55, 0xD3, 0xF5, 0x03, 0xBF, 0x17,
@@ -53,6 +54,7 @@ struct BoundaryIndex {
     area_bounds: BoundaryAreaBounds,
     atlas_states: &'static [u8],
     column_count: u16,
+    detail_offsets: Box<[u32]>,
     divisor: f64,
     fine_divisor: f64,
     fine_inv_divisor: f64,
@@ -361,6 +363,38 @@ impl BoundaryIndex {
             0 => return Ok(false),
             1 => return Ok(true),
             _ => {}
+        }
+        let start = usize::from(tile_state).strict_mul(64);
+        let prior = or_abort(self.atlas_states.get(start..cell.div_euclid(4)));
+        let mut rank = *or_abort(self.detail_offsets.get(usize::from(tile_state)));
+        for &byte in prior {
+            rank = rank.strict_add((byte & 0xaa_u8).count_ones());
+        }
+        let covered = (1_u8 << (cell & 3_usize).strict_mul(2)).strict_sub(1);
+        rank = rank.strict_add((packed & covered & 0xaa_u8).count_ones());
+        let sub = |origin, coarse, fine: usize, value| {
+            let base = axis_edge(origin, self.inv_divisor, coarse);
+            let edge = axis_edge(
+                base,
+                self.fine_inv_divisor,
+                or_abort(u16::try_from(fine).ok()),
+            );
+            let inv = self.fine_inv_divisor * 0.25_f64;
+            let index = grid_axis_index(edge, self.fine_divisor * 4.0, inv, 3, value);
+            (value > axis_edge(edge, inv, index)
+                && value < axis_edge(edge, inv, index.strict_add(1)))
+            .then_some(usize::from(index))
+        };
+        if let (Some(x), Some(y)) = (
+            sub(self.grid_west, col, fine_col, point.longitude),
+            sub(self.grid_south, row, fine_row, point.latitude),
+        ) {
+            let detail = or_abort(DETAIL.get((rank as usize).strict_mul(4).strict_add(y)));
+            match (detail >> x.strict_mul(2)) & 3_u8 {
+                0 => return Ok(false),
+                1 => return Ok(true),
+                _ => {}
+            }
         }
         let tile = self
             .mixed_tiles
@@ -700,21 +734,25 @@ impl TryFrom<(&[u8], usize)> for BoundaryIndex {
             && ATLAS_DATA.get(56..88) == Some(source_hash.as_slice()))
         .ok_or("대한민국 세부 격자 인덱스 오류")?;
         let atlas_states = ATLAS_DATA.get(96..).ok_or("대한민국 세부 격자 상태 누락")?;
-        atlas_states
-            .as_chunks::<8>()
-            .0
-            .iter()
-            .all(|chunk| {
+        let mut total = 0_u32;
+        let mut detail_offsets = Vec::with_capacity(atlas_mixed);
+        for tile in atlas_states.as_chunks::<64>().0 {
+            detail_offsets.push(total);
+            for chunk in tile.as_chunks::<8>().0 {
                 let word = u64::from_le_bytes(*chunk);
-                word & (word >> 1_u32) & 0x5555_5555_5555_5555_u64 == 0
-            })
-            .ok_or("대한민국 세부 격자 상태 오류")?;
+                (word & (word >> 1_u32) & 0x5555_5555_5555_5555_u64 == 0)
+                    .ok_or("대한민국 세부 격자 상태 오류")?;
+                total = total.strict_add((word & 0xaaaa_aaaa_aaaa_aaaa_u64).count_ones());
+            }
+        }
+        (total as usize == DETAIL.len().div_euclid(4)).ok_or("대한민국 보조 격자 개수 오류")?;
         Ok(Self {
             area_bounds,
             atlas_states,
             column_count: u16::try_from(cols)
                 .ok()
                 .ok_or("대한민국 경계 격자 열 범위 오류")?,
+            detail_offsets: detail_offsets.into_boxed_slice(),
             divisor,
             fine_divisor: divisor * 16.0_f64,
             fine_inv_divisor: inv_divisor * (1.0_f64 / 16.0_f64),
