@@ -423,7 +423,7 @@ async function matchesDigest(bytes, expected) {
     return new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)).toHex() === expected;
 }
 async function loadDetail() {
-    const digest = "3d85cdecd489f98b06625865495ae6583d9b01baccc06bc17da9f0c7242c0615";
+    const digest = "86123fa042f3642d22721a539016f7c24522374df606ecff50d0368495ec6f4e";
     const bytes = await download("detail-64.bin", 342388, digest);
     return bytes.length === 342388 && await matchesDigest(bytes, digest) ? bytes : null;
 }
@@ -443,15 +443,21 @@ function requestAtlas(boundary) {
     const load = async () => {
         try {
             const atlas = download("atlas-16.bin", 165024, ATLAS_SHA256);
-            const detail = typeof document === "undefined" ? loadDetail().catch(() => null) : null;
+            const detail = typeof document === "undefined" && globalThis.crypto?.subtle ? loadDetail().catch(() => null) : null;
             const data = await atlas;
+            if (globalThis.crypto?.subtle && !await matchesDigest(data, ATLAS_SHA256)) return;
             boundary.atlas = decodeAtlas(data, boundary);
             const bytes = await detail;
-            if (bytes && await matchesDigest(data, ATLAS_SHA256)) indexDetail(boundary.atlas, bytes);
+            if (bytes) indexDetail(boundary.atlas, bytes);
         } catch {}
     };
-    if (typeof document === "undefined") void load();
-    else setTimeout(load, 0);
+    if (typeof document !== "undefined") {
+        setTimeout(load, 0);
+        return;
+    }
+    let timer;
+    const timeout = new Promise(resolve => { timer = setTimeout(resolve, 25); });
+    return Promise.race([load(), timeout]).finally(() => clearTimeout(timer));
 }
 async function loadBoundary() {
     if (!boundaryPromise) boundaryPromise = (async () => {
@@ -595,14 +601,10 @@ async function* tilePages(boundary, tile) {
 }
 async function covers(boundary, point, tile) {
     const [latitude, longitude] = point;
-    if (!boundary.atlasRequested && typeof document === "undefined") {
-        requestAtlas(boundary);
-        const first = u32(boundary.data, 132 + tile * 12);
-        await loadPart(boundary, partNumber(boundary, first));
-    }
+    if (!boundary.atlasRequested && typeof document === "undefined") await requestAtlas(boundary);
     if (boundary.atlas) {
         const refined = atlasState(boundary, point, tile);
-        if (refined !== 2) return refined === 1;
+        if (refined <= 1) return refined === 1;
     }
     let parity = false, boundaryHit = false;
     for await (const page of tilePages(boundary, tile)) {
@@ -682,7 +684,7 @@ export function prepareKorea(value) {
                 const point = pointForWord(boundary, current);
                 if (point === null) continue;
                 const tile = tilePosition(boundary, point);
-                if (u32(boundary.data, 128 + tile * 12) === 2 && (!boundary.atlas || atlasState(boundary, point, tile) === 2)) {
+                if (u32(boundary.data, 128 + tile * 12) === 2 && (!boundary.atlas || atlasState(boundary, point, tile) > 1)) {
                     for await (const _page of tilePages(boundary, tile)) {
                         if (current !== requestedPreparation) break;
                     }

@@ -37,8 +37,52 @@ static BOUNDARY: LazyLock<Result<BoundaryIndex>> =
 const CACHE_BYTES: usize = 896 * 1024;
 const CACHE_PAGES: usize = 4096;
 static DATA: &[u8] = include_bytes!("../data/korea-boundary-v4/compact.bin");
+static DETAIL_OFFSETS: [u32; MIXED_COUNT] = {
+    let mut offsets = [0_u32; MIXED_COUNT];
+    let mut slots = offsets.as_mut_slice();
+    let mut tiles = ATLAS_DATA.split_at(96).1;
+    let mut total = 0_u32;
+    while let Some((slot, rest)) = slots.split_first_mut() {
+        *slot = total;
+        let (tile, remaining) = tiles.split_at(64);
+        let mut words = tile;
+        while let Some((chunk, tail)) = words.split_first_chunk::<8>() {
+            let word = u64::from_le_bytes(*chunk);
+            assert!(
+                word & (word >> 1_u32) & 0x5555_5555_5555_5555_u64 == 0,
+                "대한민국 세부 격자 상태 오류"
+            );
+            total = total.strict_add((word & 0xaaaa_aaaa_aaaa_aaaa_u64).count_ones());
+            words = tail;
+        }
+        slots = rest;
+        tiles = remaining;
+    }
+    assert!(
+        total as usize == DETAIL.len().div_euclid(4),
+        "대한민국 보조 격자 개수 오류"
+    );
+    let mut detail = DETAIL.as_slice();
+    while let Some((chunk, tail)) = detail.split_first_chunk::<8>() {
+        let word = u64::from_le_bytes(*chunk);
+        assert!(
+            word & (word >> 1_u32) & 0x5555_5555_5555_5555_u64 == 0,
+            "대한민국 보조 격자 상태 오류"
+        );
+        detail = tail;
+    }
+    while let Some((&byte, tail)) = detail.split_first() {
+        assert!(
+            byte & (byte >> 1_u32) & 0x55_u8 == 0,
+            "대한민국 보조 격자 상태 오류"
+        );
+        detail = tail;
+    }
+    offsets
+};
 const HEADER_SIZE: usize = 128;
 const KOREA_TILE_COUNT: usize = 79113;
+const MIXED_COUNT: usize = ATLAS_DATA.len().strict_sub(96).div_euclid(64);
 static PARTS: [&[u8]; 96] = boundary_parts!([0, 1, 2, 3, 4, 5, 6, 7, 8]; [0, 1, 2, 3, 4, 5]);
 const TILE_INSIDE: u16 = u16::MAX;
 const TILE_OUTSIDE: u16 = u16::MAX - 1;
@@ -54,7 +98,6 @@ struct BoundaryIndex {
     area_bounds: BoundaryAreaBounds,
     atlas_states: &'static [u8],
     column_count: u16,
-    detail_offsets: Box<[u32]>,
     divisor: f64,
     fine_divisor: f64,
     fine_inv_divisor: f64,
@@ -336,25 +379,27 @@ impl BoundaryIndex {
         if tile_state >= TILE_OUTSIDE {
             return Ok(tile_state == TILE_INSIDE);
         }
-        let fine_col = usize::from(grid_axis_index(
-            axis_edge(self.grid_west, self.inv_divisor, col),
+        let west = axis_edge(self.grid_west, self.inv_divisor, col);
+        let south = axis_edge(self.grid_south, self.inv_divisor, row);
+        let fine_col = grid_axis_index(
+            west,
             self.fine_divisor,
             self.fine_inv_divisor,
             15,
             point.longitude,
-        ));
-        let fine_row = usize::from(grid_axis_index(
-            axis_edge(self.grid_south, self.inv_divisor, row),
+        );
+        let fine_row = grid_axis_index(
+            south,
             self.fine_divisor,
             self.fine_inv_divisor,
             15,
             point.latitude,
-        ));
+        );
         let cell = usize::from(tile_state)
             .strict_mul(16)
-            .strict_add(fine_row)
+            .strict_add(usize::from(fine_row))
             .strict_mul(16)
-            .strict_add(fine_col);
+            .strict_add(usize::from(fine_col));
         let packed = *self
             .atlas_states
             .get(cell >> 2_i32)
@@ -364,21 +409,8 @@ impl BoundaryIndex {
             1 => return Ok(true),
             _ => {}
         }
-        let start = usize::from(tile_state).strict_mul(64);
-        let prior = or_abort(self.atlas_states.get(start..cell.div_euclid(4)));
-        let mut rank = *or_abort(self.detail_offsets.get(usize::from(tile_state)));
-        for &byte in prior {
-            rank = rank.strict_add((byte & 0xaa_u8).count_ones());
-        }
-        let covered = (1_u8 << (cell & 3_usize).strict_mul(2)).strict_sub(1);
-        rank = rank.strict_add((packed & covered & 0xaa_u8).count_ones());
-        let sub = |origin, coarse, fine: usize, value| {
-            let base = axis_edge(origin, self.inv_divisor, coarse);
-            let edge = axis_edge(
-                base,
-                self.fine_inv_divisor,
-                or_abort(u16::try_from(fine).ok()),
-            );
+        let sub = |base, fine, value| {
+            let edge = axis_edge(base, self.fine_inv_divisor, fine);
             let inv = self.fine_inv_divisor * 0.25_f64;
             let index = grid_axis_index(edge, self.fine_divisor * 4.0, inv, 3, value);
             (value > axis_edge(edge, inv, index)
@@ -386,9 +418,25 @@ impl BoundaryIndex {
             .then_some(usize::from(index))
         };
         if let (Some(x), Some(y)) = (
-            sub(self.grid_west, col, fine_col, point.longitude),
-            sub(self.grid_south, row, fine_row, point.latitude),
+            sub(west, fine_col, point.longitude),
+            sub(south, fine_row, point.latitude),
         ) {
+            let start = usize::from(tile_state).strict_mul(64);
+            let prior = or_abort(self.atlas_states.get(start..cell.div_euclid(4)));
+            let (words, tail) = prior.as_chunks::<8>();
+            let local = words
+                .iter()
+                .map(|word| (u64::from_le_bytes(*word) & 0xaaaa_aaaa_aaaa_aaaa_u64).count_ones())
+                .sum::<u32>();
+            let tail_count = tail
+                .iter()
+                .map(|byte| (byte & 0xaa_u8).count_ones())
+                .sum::<u32>();
+            let covered = (1_u8 << (cell & 3_usize).strict_mul(2)).strict_sub(1);
+            let rank = or_abort(DETAIL_OFFSETS.get(usize::from(tile_state)))
+                .strict_add(local)
+                .strict_add(tail_count)
+                .strict_add((packed & covered & 0xaa_u8).count_ones());
             let detail = or_abort(DETAIL.get((rank as usize).strict_mul(4).strict_add(y)));
             match (detail >> x.strict_mul(2)) & 3_u8 {
                 0 => return Ok(false),
@@ -734,25 +782,12 @@ impl TryFrom<(&[u8], usize)> for BoundaryIndex {
             && ATLAS_DATA.get(56..88) == Some(source_hash.as_slice()))
         .ok_or("대한민국 세부 격자 인덱스 오류")?;
         let atlas_states = ATLAS_DATA.get(96..).ok_or("대한민국 세부 격자 상태 누락")?;
-        let mut total = 0_u32;
-        let mut detail_offsets = Vec::with_capacity(atlas_mixed);
-        for tile in atlas_states.as_chunks::<64>().0 {
-            detail_offsets.push(total);
-            for chunk in tile.as_chunks::<8>().0 {
-                let word = u64::from_le_bytes(*chunk);
-                (word & (word >> 1_u32) & 0x5555_5555_5555_5555_u64 == 0)
-                    .ok_or("대한민국 세부 격자 상태 오류")?;
-                total = total.strict_add((word & 0xaaaa_aaaa_aaaa_aaaa_u64).count_ones());
-            }
-        }
-        (total as usize == DETAIL.len().div_euclid(4)).ok_or("대한민국 보조 격자 개수 오류")?;
         Ok(Self {
             area_bounds,
             atlas_states,
             column_count: u16::try_from(cols)
                 .ok()
                 .ok_or("대한민국 경계 격자 열 범위 오류")?,
-            detail_offsets: detail_offsets.into_boxed_slice(),
             divisor,
             fine_divisor: divisor * 16.0_f64,
             fine_inv_divisor: inv_divisor * (1.0_f64 / 16.0_f64),
